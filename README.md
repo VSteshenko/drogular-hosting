@@ -1,27 +1,33 @@
 # drogular-hosting
 
-## 0.1.0 · Hosting infrastructure
+## 0.2 · Drogular Website
 
-See the [changelog](CHANGELOG.md) for release details.
-
-This local Docker Compose setup lets you test the Nginx configuration.
-Nginx listens on the host's IPv4 loopback address only. TLS and public
-access are disabled. Drogular Website integration is planned for 0.2.
+Nginx proxies requests to `website:8080` on the Compose network. Only
+Nginx publishes a host port, bound to IPv4 loopback. TLS and public ingress
+are disabled.
 
 ### Getting started
 
-Install GNU Make, Docker Engine, Docker Compose with support for `--wait`, and curl.
-Run these commands from the repository root. Run `make down` before testing
-if the local stack is still running.
+Install GNU Make, Docker Engine, Docker Compose with support for `--wait`,
+and curl. Run commands from the hosting repository root.
+
+The examples use the local image `drogular-website:e2c`. If it is missing,
+check out Drogular Website in `../drogular-website` and run
+`make build-website`. This builds the Website target from the sibling
+repository's Dockerfile and replaces the local tag. Building requires
+network access. An existing image needs no source checkout.
 
 ```sh
 make validate
 make up
-curl -i http://127.0.0.1:8090/healthz
+curl -fsS http://127.0.0.1:8090/healthz
+curl -fsS http://127.0.0.1:8090/ | grep '<title>'
 ```
 
-Expect HTTP 200 with `ok` in the response body. This endpoint checks
-Nginx only. All other paths, including `/`, return HTTP 404.
+Open [Drogular Website](http://127.0.0.1:8090/). The `/healthz` endpoint
+checks Nginx only. Compose waits for the application's internal
+`/health/ready` check before starting Nginx. The proxy returns 404 for
+`/health` and `/__drogular` and their subpaths.
 
 ### Make commands
 
@@ -35,7 +41,7 @@ the staging stack. Use `ENV=production` for the production stack.
 | `make down` | Remove the selected stack and its network. |
 | `make restart` | Validate the configuration, then recreate containers to apply changes. |
 | `make status` | List running and stopped containers. |
-| `make logs` | Print the last 100 Nginx log lines. |
+| `make logs` | Print the last 100 log lines per service. |
 | `make validate` | Check Compose syntax and run `nginx -t` in a temporary container. |
 | `make test` | Test all three example environments regardless of `ENV`. |
 
@@ -48,6 +54,8 @@ To override the defaults, copy `.env.example` to `.env` and edit the file.
 
 - `HTTP_PORT` sets the host port (default `8090`). If you change it,
   update the port in the curl command above.
+- `WEBSITE_IMAGE` selects the application image. Use an immutable registry
+  digest in `.env.production` before deploying to a server.
 - `NGINX_IMAGE` selects the image. All examples pin the same Nginx
   digest. The image must include the `nginx` user and `wget`.
 
@@ -90,19 +98,21 @@ curl -i http://127.0.0.1:8092/healthz
 make down ENV=production
 ```
 
-The production stack binds to loopback only. Public ingress, TLS and
-application routing are outside version 0.1.0. All three stacks mount the same
+The production stack binds to loopback only. Public ingress and TLS remain disabled. All three stacks mount the same
 Nginx files. Use a separate checkout on a production host.
 
-The initial limits are 0.5 CPU, 128 MiB of memory and 64 PIDs. Review
+Nginx has 0.5 CPU, 128 MiB and 64 PIDs. Website has 0.5 CPU, 768 MiB and 96 PIDs. Review
 them under representative load before serving traffic. Docker restarts
-the container on exit unless manually stopped. An unhealthy status alone
+each container on exit unless manually stopped. An unhealthy status alone
 does not trigger a restart.
 
 ### Nginx configuration
 
 All environments set request and connection timeouts and send
 `X-Content-Type-Options` and `Referrer-Policy` even on error responses.
+
+If the Website image returns 404 for `/assets/favicon.ico`, Nginx serves
+`/assets/icon-192.png` internally. A working ICO response takes precedence.
 
 Keep process settings and shared HTTP directives in `nginx/nginx.conf`.
 Nginx loads server blocks from `nginx/conf.d/*.conf`. The directory mount
@@ -112,7 +122,8 @@ to work.
 
 ### Smoke tests
 
-With ports 8090, 8091 and 8092 free, run `make test`. The script starts
-temporary Compose projects in sequence using the example files, checks
-Nginx syntax, loopback bindings and HTTP responses, verifies production resource limits
+Run `make test` with the example Website image available. The script starts
+temporary Compose projects in sequence using ephemeral loopback ports, checks
+the home page, favicon, diagnostic route isolation,
+Nginx syntax, loopback bindings and HTTP responses, verifies Nginx production limits
 and restart policy, then removes each test stack.

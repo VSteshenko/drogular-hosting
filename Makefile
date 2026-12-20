@@ -16,16 +16,17 @@ endif
 
 compose := docker compose --env-file $(env_file) -p $(project) -f compose.yaml $(overlay)
 
-.PHONY: help up down restart status logs validate test
+.PHONY: build-website help up down restart status logs validate test
 
 help:
 	@echo "Usage: make <target> [ENV=local|staging|production]"
 	@echo "Selected: $(ENV) ($(env_file))"
+	@echo "  build-website  Build the sibling Website repository for local use"
 	@echo "  up        Start the stack and wait for health"
 	@echo "  down      Remove the stack and its network"
 	@echo "  restart   Validate and recreate the stack"
 	@echo "  status    List all containers in the stack"
-	@echo "  logs      Show the last 100 Nginx log lines"
+	@echo "  logs      Show the last 100 log lines per service"
 	@echo "  validate  Check Compose and Nginx configuration"
 	@echo "  test      Run smoke tests for all three example environments"
 
@@ -42,7 +43,7 @@ status:
 	$(compose) ps --all
 
 logs:
-	$(compose) logs --tail 100 nginx
+	$(compose) logs --tail 100
 
 validate:
 	$(compose) config -q
@@ -50,3 +51,6 @@ validate:
 
 test:
 	sh tests/smoke.sh
+
+build-website:
+	docker build --target website -t drogular-website:e2c -f ../drogular-website/deploy/Dockerfile ../drogular-website

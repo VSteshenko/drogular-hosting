@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-unset HTTP_PORT NGINX_IMAGE COMPOSE_PROJECT_NAME COMPOSE_FILE
+unset WEBSITE_IMAGE HTTP_PORT NGINX_IMAGE COMPOSE_PROJECT_NAME COMPOSE_FILE
 project="drogular-smoke-$$"
 
 compose() {
@@ -18,19 +18,30 @@ cleanup() {
 check() {
     environment=$1
     profile=$2
-    port=$3
-    test "$(compose config --images)" = "$(sed -n 's/^NGINX_IMAGE=//p' .env.production.example)"
+    unset HTTP_PORT
+    test "$(compose config --images | grep '^nginx@')" = "$(sed -n 's/^NGINX_IMAGE=//p' .env.production.example)"
     compose config -q
+    export HTTP_PORT=0
     trap cleanup EXIT
     compose up -d --wait --wait-timeout 45
     compose exec -T nginx nginx -t
-    test "$(compose port nginx 8080)" = "127.0.0.1:$port"
+    address=$(compose port nginx 8080)
+    case "$address" in
+        127.0.0.1:*) ;;
+        *) exit 1 ;;
+    esac
+    test -z "$(docker port "$(compose ps -q website)")"
     security=$(docker inspect --format '{{.Config.User}} {{.HostConfig.ReadonlyRootfs}} {{json .HostConfig.CapDrop}} {{json .HostConfig.SecurityOpt}}' "$(compose ps -q nginx)")
     test "$security" = 'nginx true ["ALL"] ["no-new-privileges:true"]'
-    url="http://127.0.0.1:$port"
+    url="http://$address"
     test "$(curl -sS -w '%{http_code}' "$url/healthz")" = "$(printf 'ok\n200')"
-    test "$(curl -sS -o /dev/null -w '%{http_code}' "$url/")" = 404
-    headers=$(curl -sSI "$url/")
+    home=$(curl -fsS "$url/")
+    echo "$home" | grep -q '<title>Drogular'
+    curl -fsS -o /dev/null "$url/assets/favicon.ico"
+    for path in health/ready health/live __drogular; do
+        test "$(curl -sS -o /dev/null -w '%{http_code}' "$url/$path")" = 404
+    done
+    headers=$(curl -sS -D - -o /dev/null "$url/")
     echo "$headers" | grep -iq '^X-Content-Type-Options: nosniff'
     echo "$headers" | grep -iq '^Referrer-Policy: strict-origin-when-cross-origin'
     if [ "$environment" = production ]; then
@@ -42,6 +53,6 @@ check() {
     echo "$environment passed"
 }
 
-check local .env.example 8090
-check staging .env.staging.example 8091
-check production .env.production.example 8092
+check local .env.example
+check staging .env.staging.example
+check production .env.production.example

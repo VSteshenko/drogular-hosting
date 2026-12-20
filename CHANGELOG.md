@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased · 0.2
+
+- Serve Drogular Website through Nginx in all three environments.
+- Wait for application readiness and keep internal diagnostics private.
+- Add a local Website image build command and combined service logs.
+- Run end-to-end smoke tests on ephemeral ports alongside running stacks.
+
 ## 0.1.0
 
 ### Added

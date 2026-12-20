@@ -5,3 +5,8 @@ services:
     cpus: 0.5
     mem_limit: 128m
     pids_limit: 64
+  website:
+    restart: unless-stopped
+    cpus: 0.5
+    mem_limit: 768m
+    pids_limit: 96
