@@ -1,17 +1,20 @@
 ENV ?= local
+project := drogular-hosting
 
 ifeq ($(ENV),local)
 	env_file := $(or $(wildcard .env),.env.example)
 else ifeq ($(ENV),staging)
+	project := drogular-hosting-staging
 	env_file := $(or $(wildcard .env.staging),.env.staging.example)
 else ifeq ($(ENV),production)
 	env_file := $(or $(wildcard .env.production),.env.production.example)
-	production_flags := -p drogular-hosting-production -f compose.yaml -f compose.production.yaml
+	project := drogular-hosting-production
+	overlay := -f compose.production.yaml
 else
 	$(error ENV must be local, staging or production)
 endif
 
-compose := docker compose --env-file $(env_file) $(production_flags)
+compose := docker compose --env-file $(env_file) -p $(project) -f compose.yaml $(overlay)
 
 .PHONY: help up down restart status logs validate test
 

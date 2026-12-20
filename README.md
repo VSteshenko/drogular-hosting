@@ -1,6 +1,8 @@
 # drogular-hosting
 
-## 0.1 · Stage D
+## 0.1.0 · Hosting infrastructure
+
+See the [changelog](CHANGELOG.md) for release details.
 
 This local Docker Compose setup lets you test the Nginx configuration.
 Nginx listens on the host's IPv4 loopback address only. TLS and public
@@ -9,7 +11,8 @@ access are disabled. Drogular Website integration is planned for 0.2.
 ### Getting started
 
 Install GNU Make, Docker Engine, Docker Compose with support for `--wait`, and curl.
-Run these commands from the repository root.
+Run these commands from the repository root. Run `make down` before testing
+if the local stack is still running.
 
 ```sh
 make validate
@@ -45,15 +48,20 @@ To override the defaults, copy `.env.example` to `.env` and edit the file.
 
 - `HTTP_PORT` sets the host port (default `8090`). If you change it,
   update the port in the curl command above.
-- `NGINX_IMAGE` selects the container image (default `nginx:stable-alpine`).
-  For reproducible deployments, pin the image by digest. The image must
-  include the `nginx` user and `wget`.
+- `NGINX_IMAGE` selects the image. All examples pin the same Nginx
+  digest. The image must include the `nginx` user and `wget`.
+
+Make selects the project explicitly, even when `COMPOSE_PROJECT_NAME`
+is exported. The project names are `drogular-hosting`,
+`drogular-hosting-staging` and `drogular-hosting-production`.
+If you previously used a custom project name, stop that stack with its
+original settings before switching to these commands.
 
 ### Local staging environment
 
 Make uses `.env.staging.example` unless `.env.staging` exists. Copy the
-example to `.env.staging` to customize the second instance. The staging file sets a separate
-Compose project name and publishes port 8091 on IPv4 loopback. Both
+example to `.env.staging` to customize the second instance. The default staging
+port is 8091 on IPv4 loopback. Both
 instances share the same Nginx configuration on disk. Shell variables
 override values from either env file.
 
@@ -64,8 +72,7 @@ curl -i http://127.0.0.1:8091/healthz
 make down ENV=staging
 ```
 
-Keep local overrides
-in the ignored files `.env` and `.env.staging`. Commit only example values.
+Keep local overrides in the ignored files `.env` and `.env.staging`. Commit only example values.
 
 ### Production
 
@@ -84,7 +91,7 @@ make down ENV=production
 ```
 
 The production stack binds to loopback only. Public ingress, TLS and
-application routing are outside Stage D. All three stacks mount the same
+application routing are outside version 0.1.0. All three stacks mount the same
 Nginx files. Use a separate checkout on a production host.
 
 The initial limits are 0.5 CPU, 128 MiB of memory and 64 PIDs. Review

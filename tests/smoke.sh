@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-unset HTTP_PORT NGINX_IMAGE COMPOSE_PROJECT_NAME
+unset HTTP_PORT NGINX_IMAGE COMPOSE_PROJECT_NAME COMPOSE_FILE
 project="drogular-smoke-$$"
 
 compose() {
@@ -19,11 +19,14 @@ check() {
     environment=$1
     profile=$2
     port=$3
+    test "$(compose config --images)" = "$(sed -n 's/^NGINX_IMAGE=//p' .env.production.example)"
     compose config -q
     trap cleanup EXIT
     compose up -d --wait --wait-timeout 45
     compose exec -T nginx nginx -t
     test "$(compose port nginx 8080)" = "127.0.0.1:$port"
+    security=$(docker inspect --format '{{.Config.User}} {{.HostConfig.ReadonlyRootfs}} {{json .HostConfig.CapDrop}} {{json .HostConfig.SecurityOpt}}' "$(compose ps -q nginx)")
+    test "$security" = 'nginx true ["ALL"] ["no-new-privileges:true"]'
     url="http://127.0.0.1:$port"
     test "$(curl -sS -w '%{http_code}' "$url/healthz")" = "$(printf 'ok\n200')"
     test "$(curl -sS -o /dev/null -w '%{http_code}' "$url/")" = 404
