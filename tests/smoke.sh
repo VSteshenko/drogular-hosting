@@ -19,6 +19,22 @@ cleanup() {
     compose down
 }
 
+check_runtime() {
+    container=$(compose ps -q "$1")
+    security=$(docker inspect --format '{{.Config.User}} {{.HostConfig.ReadonlyRootfs}} {{json .HostConfig.CapDrop}} {{json .HostConfig.SecurityOpt}}' "$container")
+    if [ "$security" != "$2 "'true ["ALL"] ["no-new-privileges:true"]' ]; then
+        echo "$environment $1: unexpected runtime settings: $security" >&2
+        exit 1
+    fi
+    if [ "$environment" = production ]; then
+        limits=$(docker inspect --format '{{with .HostConfig}}{{.RestartPolicy.Name}} {{.NanoCpus}} {{.Memory}} {{.PidsLimit}}{{end}}' "$container")
+        if [ "$limits" != "unless-stopped 500000000 $3 $4" ]; then
+            echo "$environment $1: unexpected limits: $limits" >&2
+            exit 1
+        fi
+    fi
+}
+
 check() {
     environment=$1
     profile=$2
@@ -37,8 +53,8 @@ check() {
         *) exit 1 ;;
     esac
     test -z "$(docker port "$(compose ps -q website)")"
-    security=$(docker inspect --format '{{.Config.User}} {{.HostConfig.ReadonlyRootfs}} {{json .HostConfig.CapDrop}} {{json .HostConfig.SecurityOpt}}' "$(compose ps -q nginx)")
-    test "$security" = 'nginx true ["ALL"] ["no-new-privileges:true"]'
+    check_runtime nginx nginx 134217728 64
+    check_runtime website 10001:10001 805306368 96
     url="http://$address"
     test "$(curl -sS -w '%{http_code}' "$url/healthz")" = "$(printf 'ok\n200')"
     home=$(curl -fsS "$url/")
@@ -58,10 +74,6 @@ check() {
     headers=$(curl -sS -D - -o /dev/null "$url/")
     echo "$headers" | grep -iq '^X-Content-Type-Options: nosniff'
     echo "$headers" | grep -iq '^Referrer-Policy: strict-origin-when-cross-origin'
-    if [ "$environment" = production ]; then
-        limits=$(docker inspect --format '{{with .HostConfig}}{{.RestartPolicy.Name}} {{.NanoCpus}} {{.Memory}} {{.PidsLimit}} {{.ReadonlyRootfs}}{{end}}' "$(compose ps -q nginx)")
-        test "$limits" = "unless-stopped 500000000 134217728 64 true"
-    fi
     if [ "$suite" = integration ]; then
         integration
     fi

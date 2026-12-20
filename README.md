@@ -1,9 +1,13 @@
 # drogular-hosting
 
-## 0.2 · Drogular Website
+## 0.2.0 · Drogular Website
 
 Nginx proxies requests to `website:8080` on the Compose network. Only
 Nginx publishes a host port, bound to IPv4 loopback. Public ingress is disabled. A separate local stack supports HTTPS.
+
+See the [changelog](CHANGELOG.md) for release notes. The source archive
+contains the hosting configuration and tests. Website source, container
+images and TLS keys are separate.
 
 ### Getting started
 
@@ -184,8 +188,8 @@ to work.
 Run `make test` with the example Website image available. The script starts
 temporary Compose projects in sequence using ephemeral loopback ports, checks
 the home page, favicon, diagnostic route isolation,
-Nginx syntax, loopback bindings and HTTP responses, verifies Nginx production limits
-and restart policy, then removes each test stack.
+Nginx syntax, loopback bindings and HTTP responses, verifies runtime permissions for both services,
+checks production limits and restart policies, then removes each test stack.
 
 ### Integration tests
 

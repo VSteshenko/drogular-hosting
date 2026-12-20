@@ -1,7 +1,13 @@
 # Changelog
 
-## Unreleased · 0.2
+## 0.2.0
 
+This release supports local deployment and HTTPS testing. Public DNS,
+trusted certificates and server deployment remain outside this release.
+
+### Added
+
+- Verify permissions, production limits and restart policies for both services.
 - Add a loopback-only HTTPS stack for `drogular` and `localhost` with
   certificate verification and HTTP redirect tests.
 - Add `make test-integration` for localized pages, documentation, static
