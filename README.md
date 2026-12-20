@@ -65,7 +65,8 @@ the staging stack. Use `ENV=production` for the production stack.
 | `make status` | List running and stopped containers. |
 | `make logs` | Print the last 100 log lines per service. |
 | `make validate` | Check Compose syntax and run `nginx -t` in a temporary container. |
-| `make test` | Test all three example environments regardless of `ENV`. |
+| `make test` | Run smoke tests in all three example environments. |
+| `make test-integration` | Run smoke, HTTP and recovery tests in all three environments. |
 
 Validation requires Docker Engine and may create the project network.
 Use `make restart` after editing mounted Nginx files.
@@ -151,3 +152,26 @@ temporary Compose projects in sequence using ephemeral loopback ports, checks
 the home page, favicon, diagnostic route isolation,
 Nginx syntax, loopback bindings and HTTP responses, verifies Nginx production limits
 and restart policy, then removes each test stack.
+
+### Integration tests
+
+Run `make test-integration` after building the locked Website image. Both
+test commands ignore `ENV` and use temporary Docker projects on random
+loopback ports. You can leave the regular local stack running.
+
+The extended suite sends requests through Nginx and checks the following.
+
+- English and German pages render localized content.
+- Versioned documentation, code samples and search results return the expected HTML.
+- CSS, JavaScript and PNG responses match the MIME types and files in the
+  Website container. The smoke suite also checks the ICO file.
+- Missing pages, unsupported documentation versions and internal routes
+  return 404. Responses include the configured security headers.
+- While Website is stopped, Nginx still serves `/healthz` and returns a
+  gateway error for the home page. The suite recreates Website, waits for
+  traffic to recover through the existing proxy, then restarts Nginx and
+  checks the German home page again.
+
+These are HTTP tests. They do not execute JavaScript or check visual layout.
+Update the expected routes and content in `tests/integration.sh` when the
+pinned Website revision changes its public pages.

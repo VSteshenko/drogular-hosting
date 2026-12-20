@@ -2,6 +2,8 @@
 
 ## Unreleased · 0.2
 
+- Add `make test-integration` for localized pages, documentation, static
+  resources, error responses and recovery after service interruptions.
 - Build the locked Website commit against a pinned Ubuntu image and tag it
   with the full Git revision. Check local build IDs and running containers.
 - Serve Drogular Website through Nginx in all three environments.

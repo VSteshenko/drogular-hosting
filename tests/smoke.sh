@@ -2,6 +2,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 unset WEBSITE_IMAGE HTTP_PORT NGINX_IMAGE COMPOSE_PROJECT_NAME COMPOSE_FILE
+. ./tests/integration.sh
 project="drogular-smoke-$$"
 image=$(sh scripts/build-website.sh print)
 expected=$(docker image inspect --format '{{.Id}}' "$image")
@@ -61,11 +62,15 @@ check() {
         limits=$(docker inspect --format '{{with .HostConfig}}{{.RestartPolicy.Name}} {{.NanoCpus}} {{.Memory}} {{.PidsLimit}} {{.ReadonlyRootfs}}{{end}}' "$(compose ps -q nginx)")
         test "$limits" = "unless-stopped 500000000 134217728 64 true"
     fi
+    if [ "$suite" = integration ]; then
+        integration
+    fi
     cleanup
     trap - EXIT
     echo "$environment passed"
 }
 
+suite=${1:-smoke}
 check local .env.example
 check staging .env.staging.example
 check production .env.production.example

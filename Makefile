@@ -16,7 +16,7 @@ endif
 
 compose := docker compose --env-file $(env_file) -p $(project) -f compose.yaml $(overlay)
 
-.PHONY: website-image verify-website build-website help up down restart status logs validate test
+.PHONY: website-image verify-website build-website help up down restart status logs validate test test-integration
 
 help:
 	@echo "Usage: make <target> [ENV=local|staging|production]"
@@ -31,6 +31,7 @@ help:
 	@echo "  logs      Show the last 100 log lines per service"
 	@echo "  validate  Check Compose and Nginx configuration"
 	@echo "  test      Run smoke tests for all three example environments"
+	@echo "  test-integration  Run smoke, HTTP and recovery checks"
 
 up:
 	$(compose) up -d --wait --wait-timeout 45
@@ -53,6 +54,9 @@ validate:
 
 test:
 	sh tests/smoke.sh
+
+test-integration:
+	sh tests/smoke.sh integration
 
 build-website:
 	sh scripts/build-website.sh
