@@ -111,8 +111,10 @@ does not trigger a restart.
 All environments set request and connection timeouts and send
 `X-Content-Type-Options` and `Referrer-Policy` even on error responses.
 
-If the Website image returns 404 for `/assets/favicon.ico`, Nginx serves
-`/assets/icon-192.png` internally. A working ICO response takes precedence.
+Rebuild older Website images with `make build-website` and run
+`make restart` if the icon returns 404. The Website runtime user (UID 10001)
+must be able to read `public/favicon.ico`. The smoke test compares the
+proxied ICO response with the file in the container.
 
 Keep process settings and shared HTTP directives in `nginx/nginx.conf`.
 Nginx loads server blocks from `nginx/conf.d/*.conf`. The directory mount

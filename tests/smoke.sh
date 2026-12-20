@@ -37,7 +37,15 @@ check() {
     test "$(curl -sS -w '%{http_code}' "$url/healthz")" = "$(printf 'ok\n200')"
     home=$(curl -fsS "$url/")
     echo "$home" | grep -q '<title>Drogular'
-    curl -fsS -o /dev/null "$url/assets/favicon.ico"
+    # Check the runtime user's access and reject PNG or HTML fallbacks.
+    compose exec -T website test -r public/favicon.ico
+    icon=$(mktemp)
+    trap 'rm -f "$icon"; cleanup' EXIT
+    test "$(curl -fsS -o "$icon" -w '%{http_code} %{content_type}' "$url/assets/favicon.ico")" = "200 image/x-icon"
+    test "$(od -An -tx1 -N4 "$icon" | tr -d '[:space:]')" = 00000100
+    compose exec -T website cat public/favicon.ico | cmp - "$icon"
+    rm -f "$icon"
+    trap cleanup EXIT
     for path in health/ready health/live __drogular; do
         test "$(curl -sS -o /dev/null -w '%{http_code}' "$url/$path")" = 404
     done

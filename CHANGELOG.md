@@ -6,6 +6,7 @@
 - Wait for application readiness and keep internal diagnostics private.
 - Add a local Website image build command and combined service logs.
 - Run end-to-end smoke tests on ephemeral ports alongside running stacks.
+- Serve the original Website favicon and verify its MIME type and bytes.
 
 ## 0.1.0
 
