@@ -2,6 +2,8 @@
 
 ## Unreleased · 0.2
 
+- Add a loopback-only HTTPS stack for `drogular` and `localhost` with
+  certificate verification and HTTP redirect tests.
 - Add `make test-integration` for localized pages, documentation, static
   resources, error responses and recovery after service interruptions.
 - Build the locked Website commit against a pinned Ubuntu image and tag it

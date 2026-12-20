@@ -3,8 +3,7 @@
 ## 0.2 · Drogular Website
 
 Nginx proxies requests to `website:8080` on the Compose network. Only
-Nginx publishes a host port, bound to IPv4 loopback. TLS and public ingress
-are disabled.
+Nginx publishes a host port, bound to IPv4 loopback. Public ingress is disabled. A separate local stack supports HTTPS.
 
 ### Getting started
 
@@ -28,6 +27,41 @@ Open [Drogular Website](http://127.0.0.1:8090/). The `/healthz` endpoint
 checks Nginx only. Compose waits for the application's internal
 `/health/ready` check before starting Nginx. The proxy returns 404 for
 `/health` and `/__drogular` and their subpaths.
+
+### Local HTTPS
+
+With the locked Website image available, run `make https-up` for a persistent
+local site or `make test-https` for an isolated test. Both use OpenSSL 3,
+curl and Docker Compose with support for `!override`. They use the production
+example and resource limits without reading `.env.production`.
+
+The test uses a separate Compose project and random loopback ports. It
+removes its containers and network on success, failure or interruption.
+It leaves the local certificate and any running `make https-up` stack intact.
+
+| Command | Action |
+| --- | --- |
+| `make https-up` | Generate or reuse the certificate, validate Nginx and start the stack. |
+| `make https-status` | Show the HTTPS containers and port bindings. |
+| `make test-https` | Test both hostnames, redirects and diagnostic isolation in a temporary stack. |
+| `make https-down` | Remove the HTTPS containers and network. Keep the local certificate. |
+
+Open [localhost](https://localhost:8443/) in a browser. Expect a trust
+warning because the certificate is self-signed. The test trusts only the
+local certificate for these requests and maps `drogular` to loopback
+without changing DNS, the hosts file or the system trust store.
+
+```sh
+curl --noproxy '*' --cacert .local-tls/server/cert.pem \
+  --resolve drogular:8443:127.0.0.1 https://drogular:8443/
+```
+
+Nginx redirects HTTP on port 8093 to HTTPS on 8443 for `localhost` and
+`drogular`, preserving the path and query string. Both ports bind only to
+127.0.0.1. The internal health endpoint stays on the container network.
+The certificate lasts 30 days. Running `make https-up` replaces it when
+less than a day remains. Keep the ignored `.local-tls` directory private.
+Never reuse this key or certificate on a public server.
 
 ### Website image versions
 

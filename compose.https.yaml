@@ -1,0 +1,8 @@
+services:
+  nginx:
+    ports: !override
+      - "127.0.0.1:8093:8081"
+      - "127.0.0.1:8443:8443"
+    volumes:
+      - ./nginx/local:/etc/nginx/local:ro
+      - ./.local-tls/server:/etc/nginx/tls:ro

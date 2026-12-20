@@ -16,6 +16,9 @@ endif
 
 compose := docker compose --env-file $(env_file) -p $(project) -f compose.yaml $(overlay)
 
+https := docker compose -p drogular-hosting-https --env-file .env.production.example -f compose.yaml -f compose.production.yaml -f compose.https.yaml
+
+.PHONY: test-https https-up https-down https-status
 .PHONY: website-image verify-website build-website help up down restart status logs validate test test-integration
 
 help:
@@ -31,6 +34,8 @@ help:
 	@echo "  logs      Show the last 100 log lines per service"
 	@echo "  validate  Check Compose and Nginx configuration"
 	@echo "  test      Run smoke tests for all three example environments"
+	@echo "  https-up / https-status / https-down  Manage the local HTTPS stack"
+	@echo "  test-https  Verify HTTPS in a temporary stack"
 	@echo "  test-integration  Run smoke, HTTP and recovery checks"
 
 up:
@@ -66,3 +71,18 @@ verify-website:
 
 website-image:
 	@sh scripts/build-website.sh print
+
+https-up:
+	sh scripts/local-tls.sh
+	$(https) run --rm --no-deps -T --entrypoint nginx nginx -t
+	$(https) up -d --wait --wait-timeout 60
+	$(https) exec -T nginx nginx -s reload
+
+https-status:
+	$(https) ps --all
+
+https-down:
+	$(https) down
+
+test-https:
+	sh tests/https.sh
