@@ -4,16 +4,19 @@ ifeq ($(ENV),local)
 	env_file := $(or $(wildcard .env),.env.example)
 else ifeq ($(ENV),staging)
 	env_file := $(or $(wildcard .env.staging),.env.staging.example)
+else ifeq ($(ENV),production)
+	env_file := $(or $(wildcard .env.production),.env.production.example)
+	production_flags := -p drogular-hosting-production -f compose.yaml -f compose.production.yaml
 else
-	$(error ENV must be local or staging)
+	$(error ENV must be local, staging or production)
 endif
 
-compose := docker compose --env-file $(env_file)
+compose := docker compose --env-file $(env_file) $(production_flags)
 
 .PHONY: help up down restart status logs validate test
 
 help:
-	@echo "Usage: make <target> [ENV=local|staging]"
+	@echo "Usage: make <target> [ENV=local|staging|production]"
 	@echo "Selected: $(ENV) ($(env_file))"
 	@echo "  up        Start the stack and wait for health"
 	@echo "  down      Remove the stack and its network"
@@ -21,7 +24,7 @@ help:
 	@echo "  status    List all containers in the stack"
 	@echo "  logs      Show the last 100 Nginx log lines"
 	@echo "  validate  Check Compose and Nginx configuration"
-	@echo "  test      Run smoke tests for both example environments"
+	@echo "  test      Run smoke tests for all three example environments"
 
 up:
 	$(compose) up -d --wait --wait-timeout 45

@@ -1,0 +1,7 @@
+services:
+  nginx:
+    image: ${NGINX_IMAGE:?Set the production Nginx image}
+    restart: unless-stopped
+    cpus: 0.5
+    mem_limit: 128m
+    pids_limit: 64
