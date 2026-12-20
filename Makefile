@@ -16,12 +16,14 @@ endif
 
 compose := docker compose --env-file $(env_file) -p $(project) -f compose.yaml $(overlay)
 
-.PHONY: build-website help up down restart status logs validate test
+.PHONY: website-image verify-website build-website help up down restart status logs validate test
 
 help:
 	@echo "Usage: make <target> [ENV=local|staging|production]"
 	@echo "Selected: $(ENV) ($(env_file))"
-	@echo "  build-website  Build the sibling Website repository for local use"
+	@echo "  build-website  Build the locked Website commit"
+	@echo "  verify-website Compare two local builds and tag the result"
+	@echo "  website-image  Print the locked Website tag"
 	@echo "  up        Start the stack and wait for health"
 	@echo "  down      Remove the stack and its network"
 	@echo "  restart   Validate and recreate the stack"
@@ -53,4 +55,10 @@ test:
 	sh tests/smoke.sh
 
 build-website:
-	docker build --target website -t drogular-website:e2c -f ../drogular-website/deploy/Dockerfile ../drogular-website
+	sh scripts/build-website.sh
+
+verify-website:
+	sh scripts/build-website.sh verify
+
+website-image:
+	@sh scripts/build-website.sh print

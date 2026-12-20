@@ -3,6 +3,9 @@ set -eu
 cd "$(dirname "$0")/.."
 unset WEBSITE_IMAGE HTTP_PORT NGINX_IMAGE COMPOSE_PROJECT_NAME COMPOSE_FILE
 project="drogular-smoke-$$"
+image=$(sh scripts/build-website.sh print)
+expected=$(docker image inspect --format '{{.Id}}' "$image")
+test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")" = "${image##*:git-}"
 
 compose() {
     if [ "$environment" = production ]; then
@@ -20,10 +23,12 @@ check() {
     profile=$2
     unset HTTP_PORT
     test "$(compose config --images | grep '^nginx@')" = "$(sed -n 's/^NGINX_IMAGE=//p' .env.production.example)"
+    compose config --images | grep -Fxq "$image"
     compose config -q
     export HTTP_PORT=0
     trap cleanup EXIT
     compose up -d --wait --wait-timeout 45
+    test "$(docker inspect --format '{{.Image}}' "$(compose ps -q website)")" = "$expected"
     compose exec -T nginx nginx -t
     address=$(compose port nginx 8080)
     case "$address" in

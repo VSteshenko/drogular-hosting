@@ -11,13 +11,13 @@ are disabled.
 Install GNU Make, Docker Engine, Docker Compose with support for `--wait`,
 and curl. Run commands from the hosting repository root.
 
-The examples use the local image `drogular-website:e2c`. If it is missing,
-check out Drogular Website in `../drogular-website` and run
-`make build-website`. This builds the Website target from the sibling
-repository's Dockerfile and replaces the local tag. Building requires
-network access. An existing image needs no source checkout.
+For a local build, install Git and Docker Buildx. Check out the Website
+repository in `../drogular-website` or set `WEBSITE_DIR` to its path. The
+checkout must contain the commit in [website.lock](website.lock). A build
+requires network access. Skip the build if the tagged image is already loaded.
 
 ```sh
+make build-website
 make validate
 make up
 curl -fsS http://127.0.0.1:8090/healthz
@@ -28,6 +28,28 @@ Open [Drogular Website](http://127.0.0.1:8090/). The `/healthz` endpoint
 checks Nginx only. Compose waits for the application's internal
 `/health/ready` check before starting Nginx. The proxy returns 404 for
 `/health` and `/__drogular` and their subpaths.
+
+### Website image versions
+
+`make website-image` prints the tag used by the examples. It contains the
+full Website commit ID, independent of the hosting release number. The
+build exports that commit with Git, ignoring working tree edits, untracked
+files and local file modes. It pins both Ubuntu stages by digest in a
+temporary Dockerfile and sets `SOURCE_DATE_EPOCH` to the commit time.
+The revision and base digest are recorded in OCI labels.
+
+`make verify-website` builds twice on the current Docker builder, checks
+that UID 10001 can read the favicon and compares image IDs before tagging.
+The second build recompiles Website while sharing the toolchain and runtime cache. This checks local repeatability only. Package
+repositories, upstream dependency tags and the native architecture can
+affect a cold build. For deployment, record the registry digest separately.
+
+To update Website, edit the commit in `website.lock`, update the tag in
+`compose.yaml` and the three env examples using `make website-image`, then
+run `make verify-website` and `make test`. Review any existing env overrides,
+including the old `drogular-website:e2c` tag, before running `make up`.
+The build refuses to replace a different local image at the same tag.
+To roll back, set `WEBSITE_IMAGE` to the previous image and run `make up`.
 
 ### Make commands
 

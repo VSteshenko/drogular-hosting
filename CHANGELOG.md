@@ -2,6 +2,8 @@
 
 ## Unreleased · 0.2
 
+- Build the locked Website commit against a pinned Ubuntu image and tag it
+  with the full Git revision. Check local build IDs and running containers.
 - Serve Drogular Website through Nginx in all three environments.
 - Wait for application readiness and keep internal diagnostics private.
 - Add a local Website image build command and combined service logs.
