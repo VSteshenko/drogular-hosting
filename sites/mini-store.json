@@ -2,6 +2,7 @@
   "host": "store.localhost",
   "target": "mini-store",
   "port": 8083,
+  "cpus": 0.5,
   "memory_mb": 512,
   "pids": 64,
   "tmp_mb": 16,

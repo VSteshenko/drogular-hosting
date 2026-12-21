@@ -1,6 +1,7 @@
 """Validate the site catalog and render the local Compose and Nginx inputs."""
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -9,7 +10,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 LABEL = r"[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?"
 FIELDS = {"host", "target", "image", "port", "memory_mb", "pids", "tmp_mb",
-          "internal", "environment", "health_path"}
+          "internal", "environment", "health_path", "cpus"}
 
 
 def unique(pairs):
@@ -40,6 +41,9 @@ def validate(name, site):
         value = site.get(key, None if key == "port" else 1)
         if type(value) is not int or not 1 <= value <= limit:
             raise ValueError(f"invalid {key}")
+    cpus = site.get("cpus", 0.5)
+    if type(cpus) not in (int, float) or cpus < 0.01 or (isinstance(cpus, float) and not math.isfinite(cpus)):
+        raise ValueError("cpus must be a positive number of at least 0.01")
     if type(site.get("internal", False)) is not bool:
         raise ValueError("internal must be boolean")
     path = site.get("health_path", "/health/ready")
@@ -105,7 +109,7 @@ def render(catalog, output):
         services[name] = {
             "extends": {"file": "compose.yaml", "service": "website"},
             "image": image, "networks": [network], "environment": env,
-            "restart": "unless-stopped", "cpus": 0.5,
+            "restart": "unless-stopped", "cpus": site.get("cpus", 0.5),
             "mem_limit": f"{site.get('memory_mb', 512)}m", "pids_limit": site.get("pids", 64),
             "tmpfs": [f"/tmp:rw,noexec,nosuid,size={site.get('tmp_mb', 32)}m,mode=1777"],
             "healthcheck": {"test": ["CMD", "curl", "-fsS", "-o", "/dev/null",

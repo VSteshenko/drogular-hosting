@@ -2,6 +2,9 @@
 
 ## Unreleased · 0.3
 
+- Configure CPU limits per site. Verify runtime quotas, network membership,
+  direct backend isolation and automatic recovery after an application exit.
+- Bind the multi-site Nginx health listener to container loopback.
 - List, start, stop, recreate and inspect individual sites. Check the
   running proxy's routing label before applying per-site changes.
 - Generate Compose services, isolated networks, Nginx routes and certificate

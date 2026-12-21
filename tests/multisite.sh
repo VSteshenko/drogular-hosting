@@ -102,15 +102,17 @@ if request -k -o /dev/null https://unknown.localhost/ 2>/dev/null; then
     echo "Unexpected TLS response for an unknown site" >&2
     exit 1
 fi
-for service in website mini-store preview; do
-    test -z "$(docker port "$(compose ps -q "$service")")"
-done
-network() {
-    docker inspect --format '{{range .NetworkSettings.Networks}}{{.NetworkID}}{{end}}' "$(compose ps -q "$1")"
-}
-test "$(network website)" != "$(network mini-store)"
-test "$(network preview)" != "$(network website)"
-test "$(network preview)" != "$(network mini-store)"
+# Apply a different resource budget to a single running site.
+cat > "$SITES_DIR/preview.json" <<'JSON'
+{"host":"preview.localhost","target":"website","port":8080,
+ "cpus":0.25,"memory_mb":384,"pids":48,"tmp_mb":8}
+JSON
+store_id=$(identity mini-store)
+site site-restart SITE=preview
+test "$(identity nginx)" = "$proxy_id"
+test "$(identity website)" = "$website_id"
+test "$(identity mini-store)" = "$store_id"
+python3 tests/isolation.py "$project"
 expect 200 https://preview.localhost/
 home=$(request -f "$website/")
 echo "$home" | grep -q '<title>Drogular'
@@ -123,6 +125,27 @@ expect 200 "$store/__drogular/assets/ui.css"
 expect 403 -X POST -H "Origin: $website" "$store/demo/start"
 expect 302 -X POST -H "Origin: $store" "$store/demo/start"
 echo "Host routing and demo origin checks passed"
+# Terminate the test process from inside the container so Docker observes
+# an application exit rather than a manual stop of the service.
+preview=$(compose ps -q preview)
+restarts=$(docker inspect -f '{{.RestartCount}}' "$preview")
+compose exec -T preview sh -c 'kill -TERM 1'
+for attempt in $(seq 1 30); do
+    expect 200 "$website/"
+    expect 200 "$store/demo"
+    if [ "$(docker inspect -f '{{.RestartCount}}' "$preview")" -gt "$restarts" ] &&
+       [ "$(docker inspect -f '{{.State.Health.Status}}' "$preview")" = healthy ]; then
+        break
+    fi
+    sleep 1
+done
+test "$(docker inspect -f '{{.RestartCount}}' "$preview")" -gt "$restarts"
+test "$(docker inspect -f '{{.State.Health.Status}}' "$preview")" = healthy
+test "$(identity nginx)" = "$proxy_id"
+test "$(identity website)" = "$website_id"
+test "$(identity mini-store)" = "$store_id"
+expect 200 https://preview.localhost/
+echo "Preview restarted automatically while both other sites stayed available"
 preview_id=$(identity preview)
 site site-down SITE=mini-store
 test -z "$(compose ps --status running -q mini-store)"

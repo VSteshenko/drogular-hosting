@@ -2,6 +2,7 @@
   "host": "website.localhost",
   "target": "website",
   "port": 8080,
+  "cpus": 0.5,
   "memory_mb": 768,
   "pids": 96
 }

@@ -12,6 +12,7 @@ services:
       - "127.0.0.1:80:8081"
       - "127.0.0.1:443:8443"
     volumes:
+      - ./nginx/multisite/health.inc:/etc/nginx/conf.d/default.conf:ro
       - ./nginx/multisite:/etc/nginx/local:ro
       - ${MULTI_DIR:-./.multisite}/nginx:/etc/nginx/sites:ro
       - ${MULTI_DIR:-./.multisite}/tls:/etc/nginx/tls:ro

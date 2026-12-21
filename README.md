@@ -114,6 +114,7 @@ of Website at `https://preview.localhost/`.
 | `port` | Container HTTP port. The application must listen on this port. |
 | `health_path` | Internal readiness path, default `/health/ready`. |
 | `environment` | String variables. Mini Store derives its allowed origin from `host`. Keep secrets out of the catalog. |
+| `cpus` | CPU quota in core units. Defaults to 0.5. Use a number of at least 0.01 within the Docker host's capacity. |
 | `memory_mb`, `pids`, `tmp_mb` | Limits for memory, process count and temporary storage. Defaults are 512 MiB, 64 and 32 MiB. |
 | `internal` | Set to true to use an internal Docker network. Defaults to false. |
 
@@ -135,6 +136,31 @@ only the bundled targets. Supply other images separately.
 
 The generated configuration and local key stay outside Git. Edit site
 files in `sites/` and shared proxy settings in `nginx/conf.d/proxy.inc`.
+
+### Resource and network isolation
+
+| Site | CPU | Memory | PID limit | tmpfs | Internal network |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Website | 0.5 | 768 MiB | 96 | 32 MiB | No |
+| Mini Store | 0.5 | 512 MiB | 64 | 16 MiB | Yes |
+
+To change a resource limit, edit the site's JSON file and run
+`make site-restart SITE=website` with the appropriate name. CPU quotas
+limit usage and do not reserve capacity. Size the limits for the Docker
+host and the application's workload. Changes to `internal` affect the
+network itself and require a stack-wide update.
+
+Each application shares a bridge only with Nginx. The proxy health listener
+on port 8080 binds to loopback inside its container. The HTTPS virtual
+hosts are still reachable through the shared proxy. Network separation
+does not replace application authentication.
+
+`make test-multisite` applies a smaller quota to Preview, compares Docker
+runtime settings with the site catalog, and checks all six directed
+connections between three backends. It terminates the temporary Preview
+process, checks that Docker restarts it and probes the other sites during
+recovery. A deliberate `site-down` keeps a site stopped. A failed health
+check alone does not trigger a restart.
 
 ### Local HTTPS
 
