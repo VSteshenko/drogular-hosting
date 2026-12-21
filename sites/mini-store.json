@@ -1,0 +1,13 @@
+{
+  "host": "store.localhost",
+  "target": "mini-store",
+  "port": 8083,
+  "memory_mb": 512,
+  "pids": 64,
+  "tmp_mb": 16,
+  "internal": true,
+  "environment": {
+    "MINISTORE_DEMO_MAX_SESSIONS": "32",
+    "MINISTORE_DEMO_SESSION_TTL_SECONDS": "1800"
+  }
+}

@@ -1,7 +1,3 @@
-server {
-    server_name store.localhost;
-    set $backend mini-store:8083;
-    include /etc/nginx/local/site.inc;
     client_max_body_size 32k;
     proxy_hide_header Access-Control-Allow-Origin;
     proxy_hide_header Cache-Control;
@@ -14,4 +10,3 @@ server {
     location ^~ /__drogular/assets/ {
         proxy_pass http://$backend;
     }
-}

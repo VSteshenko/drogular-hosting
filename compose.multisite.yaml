@@ -1,39 +1,17 @@
 services:
   nginx:
+    extends:
+      file: compose.yaml
+      service: nginx
+    depends_on: !reset {}
+    restart: unless-stopped
+    cpus: 0.5
+    mem_limit: 128m
+    pids_limit: 64
     ports: !override
       - "127.0.0.1:80:8081"
       - "127.0.0.1:443:8443"
     volumes:
       - ./nginx/multisite:/etc/nginx/local:ro
-      - ./.local-tls/multisite:/etc/nginx/tls:ro
-    networks: [default, store]
-  mini-store:
-    image: ${MINISTORE_IMAGE:-drogular-mini-store:git-da6c63b98f394886750b09f28f4fc9f2db600993}
-    networks: [store]
-    environment:
-      MINISTORE_DEMO_PUBLIC_ORIGIN: https://store.localhost
-      MINISTORE_DEMO_MAX_SESSIONS: "32"
-      MINISTORE_DEMO_SESSION_TTL_SECONDS: "1800"
-    restart: unless-stopped
-    init: true
-    user: "10001:10001"
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    tmpfs:
-      - /tmp:rw,noexec,nosuid,size=16m,mode=1777
-    pids_limit: 64
-    mem_limit: 512m
-    cpus: 0.5
-    healthcheck:
-      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8083/health/ready"]
-      interval: 5s
-      timeout: 4s
-      retries: 5
-      start_period: 10s
-    logging:
-      driver: json-file
-      options: {max-size: "10m", max-file: "3"}
-networks:
-  store:
-    internal: true
+      - ${MULTI_DIR:-./.multisite}/nginx:/etc/nginx/sites:ro
+      - ${MULTI_DIR:-./.multisite}/tls:/etc/nginx/tls:ro

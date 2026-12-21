@@ -32,9 +32,10 @@ checks Nginx only. Compose waits for the application's internal
 `/health/ready` check before starting Nginx. The proxy returns 404 for
 `/health` and `/__drogular` and their subpaths.
 
-### Two sites on one Nginx instance
+### Multiple sites on one Nginx instance
 
-The optional multi-site stack runs two applications built from the same
+The optional multi-site stack requires Python 3.9+ (standard library only),
+OpenSSL 3 and Compose with `!override` support. It ships with two applications built from the same
 Website commit. It uses the production example and a separate Compose
 project, `drogular-hosting-multi`. The single-site commands still work.
 
@@ -47,8 +48,8 @@ make multi-status
 
 | Local URL | Docker service | Network |
 | --- | --- | --- |
-| [Website](https://website.localhost/) | `website:8080` | default |
-| [Mini Store](https://store.localhost/demo) | `mini-store:8083` | store |
+| [Website](https://website.localhost/) | `website:8080` | site-website |
+| [Mini Store](https://store.localhost/demo) | `mini-store:8083` | site-mini-store |
 
 Only Nginx joins both networks. It binds to 127.0.0.1 on ports 80 and 443.
 Mini Store requires an exact HTTPS origin without a custom port. Keep
@@ -59,15 +60,55 @@ The self-signed certificate covers both names. Browsers may show a trust
 warning. To verify the sites without system DNS or trust changes, run
 
 ```sh
-curl --noproxy '*' --cacert .local-tls/multisite/cert.pem --resolve website.localhost:443:127.0.0.1 https://website.localhost/
-curl --noproxy '*' --cacert .local-tls/multisite/cert.pem --resolve store.localhost:443:127.0.0.1 https://store.localhost/demo
+curl --noproxy '*' --cacert .multisite/tls/cert.pem --resolve website.localhost:443:127.0.0.1 https://website.localhost/
+curl --noproxy '*' --cacert .multisite/tls/cert.pem --resolve store.localhost:443:127.0.0.1 https://store.localhost/demo
 ```
 
-`make test-multisite` runs on random loopback ports in a temporary project.
-It checks host routing, redirects, diagnostics, demo assets, POST origins
-and the availability of each site while the other application is stopped.
-It removes the temporary project on exit. The shared proxy rules live in
-`nginx/conf.d/proxy.inc`. The virtual hosts live in `nginx/multisite/`.
+### Site catalog
+
+Each `sites/*.json` file defines one service. The filename without the
+extension is its Compose name. Use lowercase DNS labels beginning with a
+letter. Each site gets a dedicated network shared with Nginx.
+
+For example, save this as `sites/preview.json` to run a second instance
+of Website at `https://preview.localhost/`.
+
+```json
+{
+  "host": "preview.localhost",
+  "target": "website",
+  "port": 8080
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `host` | Unique name under `.localhost` with a single label. |
+| `target` or `image` | Choose one. Use `website` or `mini-store` for the bundled build targets, or provide a tagged image or digest. |
+| `port` | Container HTTP port. The application must listen on this port. |
+| `health_path` | Internal readiness path, default `/health/ready`. |
+| `environment` | String variables. Mini Store derives its allowed origin from `host`. Keep secrets out of the catalog. |
+| `memory_mb`, `pids`, `tmp_mb` | Limits for memory, process count and temporary storage. Defaults are 512 MiB, 64 and 32 MiB. |
+| `internal` | Set to true to use an internal Docker network. Defaults to false. |
+
+Custom images must support UID/GID 10001, a read-only root filesystem,
+writable `/tmp` and curl for readiness checks. The build command builds
+only the bundled targets. Supply other images separately.
+
+- `make multi-config` validates the catalog and renders Compose and Nginx
+  files under the ignored `.multisite/` directory.
+- `make multi-validate` also checks Compose, updates the certificate when
+  names change and runs `nginx -t`.
+- `make multi-up` runs validation and applies the configuration. When
+  removing or renaming sites, run `make multi-down` before editing the catalog
+  so Compose can remove the previous networks.
+- `make test-multisite` runs catalog tests and adds a temporary third site
+  to a copy of the bundled pair. It checks redirects, TLS certificate changes,
+  demo origins, assets, network isolation and independent outages. Temporary
+  services use random loopback ports and are removed on exit.
+
+The generated configuration and local key stay outside Git. Edit site
+files in `sites/` and shared proxy settings in `nginx/conf.d/proxy.inc`.
 
 ### Local HTTPS
 

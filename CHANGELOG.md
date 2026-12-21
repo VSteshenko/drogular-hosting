@@ -2,8 +2,10 @@
 
 ## Unreleased · 0.3
 
+- Generate Compose services, isolated networks, Nginx routes and certificate
+  names from a validated JSON file per site. Test adding a third site.
 - Route Website and Mini Store through one local HTTPS proxy with separate
-  backend networks and a shared two-name certificate.
+  backend networks and a shared local certificate.
 - Build both applications from the locked Website revision.
 - Test virtual hosts, demo session origins and independent service outages.
 

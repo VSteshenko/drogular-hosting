@@ -18,9 +18,10 @@ compose := docker compose --env-file $(env_file) -p $(project) -f compose.yaml $
 
 https := docker compose -p drogular-hosting-https --env-file .env.production.example -f compose.yaml -f compose.production.yaml -f compose.https.yaml
 
-multi := docker compose -p drogular-hosting-multi --env-file .env.production.example -f compose.yaml -f compose.production.yaml -f compose.multisite.yaml
+export MULTI_DIR := $(CURDIR)/.multisite
+multi := docker compose -p drogular-hosting-multi --env-file .env.production.example -f compose.multisite.yaml -f "$(MULTI_DIR)/compose.json"
 
-.PHONY: build-multisite multi-up multi-down multi-status test-multisite
+.PHONY: multi-config multi-validate build-multisite multi-up multi-down multi-status test-multisite
 .PHONY: test-https https-up https-down https-status
 .PHONY: website-image verify-website build-website help up down restart status logs validate test test-integration
 
@@ -39,7 +40,8 @@ help:
 	@echo "  test      Run smoke tests for all three example environments"
 	@echo "  https-up / https-status / https-down  Manage the local HTTPS stack"
 	@echo "  build-multisite  Build Website and Mini Store"
-	@echo "  multi-up / multi-status / multi-down  Manage both sites behind Nginx"
+	@echo "  multi-validate  Validate site files, Compose and Nginx"
+	@echo "  multi-up / multi-status / multi-down  Manage sites behind Nginx"
 	@echo "  test-multisite  Check isolated sites on temporary ports"
 	@echo "  test-https  Verify HTTPS in a temporary stack"
 	@echo "  test-integration  Run smoke, HTTP and recovery checks"
@@ -96,17 +98,27 @@ test-https:
 build-multisite: build-website
 	sh scripts/build-website.sh build mini-store
 
-multi-up:
+multi-config:
+	python3 scripts/sites.py
+
+multi-validate: multi-config
+	$(multi) config -q
 	sh scripts/local-tls.sh multisite
 	$(multi) run --rm --no-deps -T --entrypoint nginx nginx -t
+
+multi-up: multi-validate
 	$(multi) up -d --wait --wait-timeout 60
 	$(multi) exec -T nginx nginx -s reload
 
-multi-status:
+.multisite/compose.json:
+	python3 scripts/sites.py
+
+multi-status: .multisite/compose.json
 	$(multi) ps --all
 
-multi-down:
-	$(multi) down
+multi-down: .multisite/compose.json
+	$(multi) down --remove-orphans
 
 test-multisite:
+	python3 -B tests/sites.py
 	sh tests/multisite.sh
