@@ -1,5 +1,6 @@
 """Catalog tests require only the Python standard library."""
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -46,6 +47,18 @@ class SiteTests(unittest.TestCase):
             self.assertEqual((service["cpus"], service["mem_limit"], service["pids_limit"]),
                              (cpu, memory, pids))
             self.assertIn(f"size={tmp}m,", service["tmpfs"][0])
+
+    def test_routes_readable_with_private_umask(self):
+        self.write("shop", self.site)
+        output = self.root / "output"
+        previous = os.umask(0o077)
+        try:
+            render(load(self.root), output)
+        finally:
+            os.umask(previous)
+        for path, mode in ((output, 0o700), (output / "nginx", 0o755),
+                           (output / "nginx/hosts.conf", 0o644)):
+            self.assertEqual(path.stat().st_mode & 0o777, mode)
 
     def test_duplicate_hosts_and_keys(self):
         self.write("one", self.site)

@@ -1,9 +1,11 @@
 # drogular-hosting
 
-## 0.3 · Local multi-site hosting
+## 0.3.0 · Local multi-site hosting
 
-Nginx proxies requests to `website:8080` on the Compose network. Only
-Nginx publishes a host port, bound to IPv4 loopback. Public ingress is disabled. A separate local stack supports HTTPS.
+Run Drogular Website alone or host multiple applications behind one
+Nginx instance. Each site has its own Docker network and resource limits.
+Only Nginx publishes ports, all on IPv4 loopback. The multi-site stack
+uses self-signed HTTPS certificates for local testing.
 
 See the [changelog](CHANGELOG.md) for release notes. The source archive
 contains the hosting configuration and tests. Website source, container
@@ -214,10 +216,27 @@ affect a cold build. For deployment, record the registry digest separately.
 
 To update Website, edit the commit in `website.lock`, update the tag in
 `compose.yaml` and the three env examples using `make website-image`, then
-run `make verify-website` and `make test`. Review any existing env overrides,
+run `make verify-multisite` and `make test-release`. Review any existing env overrides,
 including the old `drogular-website:e2c` tag, before running `make up`.
 The build refuses to replace a different local image at the same tag.
 To roll back, set `WEBSITE_IMAGE` to the previous image and run `make up`.
+
+### Release verification
+
+Run the following commands at the repository root with the locked
+Website checkout available.
+
+```sh
+make verify-multisite
+make test-release
+```
+
+The first command compares local build IDs for Website and Mini Store
+after recompiling each target. The second runs `test-integration` (including
+smoke tests for all three profiles), `test-https` and `test-multisite`.
+The suites use temporary Docker projects and random loopback ports.
+They leave locally built images and the single-site development certificate
+available for reuse.
 
 ### Make commands
 

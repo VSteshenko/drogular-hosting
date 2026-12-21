@@ -129,8 +129,12 @@ def render(catalog, output):
 }
 """ % " ".join(hosts)
     output.mkdir(mode=0o700, parents=True, exist_ok=True)
-    (output / "nginx").mkdir(exist_ok=True)
-    (output / "nginx/hosts.conf").write_text(redirect + "\n".join(blocks))
+    # Only the routing directory is mounted for the unprivileged Nginx UID.
+    routes = output / "nginx/hosts.conf"
+    routes.parent.mkdir(exist_ok=True)
+    routes.parent.chmod(0o755)
+    routes.write_text(redirect + "\n".join(blocks))
+    routes.chmod(0o644)
     (output / "hosts").write_text("\n".join(hosts) + "\n")
     (output / "compose.json").write_text(json.dumps({"services": services, "networks": networks}, indent=2))
 

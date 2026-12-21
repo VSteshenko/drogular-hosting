@@ -1,7 +1,15 @@
 # Changelog
 
-## Unreleased · 0.3
+## 0.3.0
 
+This release adds local multi-site hosting. Existing single-site commands
+remain available. Public DNS, trusted TLS and deployment to a remote
+server are outside the scope of this release.
+
+### Added
+
+- Verify both application builds with `make verify-multisite` and run the
+  full regression suite with `make test-release`.
 - Configure CPU limits per site. Verify runtime quotas, network membership,
   direct backend isolation and automatic recovery after an application exit.
 - Bind the multi-site Nginx health listener to container loopback.
@@ -13,6 +21,11 @@
   backend networks and a shared local certificate.
 - Build both applications from the locked Website revision.
 - Test virtual hosts, demo session origins and independent service outages.
+
+### Fixed
+
+- Make generated routes readable by the Nginx container under a restrictive
+  host umask while keeping the parent directory private.
 
 ## 0.2.0
 

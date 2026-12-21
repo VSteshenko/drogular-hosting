@@ -24,7 +24,7 @@ multi := docker compose -p $(multi_project) --env-file .env.production.example -
 
 site_targets := site-list site-up site-down site-restart site-status site-logs
 .PHONY: $(site_targets)
-.PHONY: multi-config multi-validate build-multisite multi-up multi-down multi-status test-multisite
+.PHONY: verify-multisite test-release multi-config multi-validate build-multisite multi-up multi-down multi-status test-multisite
 .PHONY: test-https https-up https-down https-status
 .PHONY: website-image verify-website build-website help up down restart status logs validate test test-integration
 
@@ -43,6 +43,8 @@ help:
 	@echo "  test      Run smoke tests for all three example environments"
 	@echo "  https-up / https-status / https-down  Manage the local HTTPS stack"
 	@echo "  build-multisite  Build Website and Mini Store"
+	@echo "  verify-multisite  Recompile both applications and compare image IDs"
+	@echo "  test-release  Run single-site, HTTPS and multi-site regression suites"
 	@echo "  site-list  List configured site names and URLs"
 	@echo "  site-up / site-down / site-restart SITE=<name>  Manage one application"
 	@echo "  site-status / site-logs SITE=<name>  Inspect one application"
@@ -103,6 +105,11 @@ test-https:
 
 build-multisite: build-website
 	sh scripts/build-website.sh build mini-store
+
+verify-multisite: verify-website
+	sh scripts/build-website.sh verify mini-store
+
+test-release: test-integration test-https test-multisite
 
 multi-config:
 	python3 scripts/sites.py
