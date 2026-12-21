@@ -2,6 +2,8 @@
 
 ## Unreleased · 0.3
 
+- List, start, stop, recreate and inspect individual sites. Check the
+  running proxy's routing label before applying per-site changes.
 - Generate Compose services, isolated networks, Nginx routes and certificate
   names from a validated JSON file per site. Test adding a third site.
 - Route Website and Mini Store through one local HTTPS proxy with separate

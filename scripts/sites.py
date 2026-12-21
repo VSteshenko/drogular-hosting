@@ -1,4 +1,5 @@
 """Validate the site catalog and render the local Compose and Nginx inputs."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -70,6 +71,15 @@ def load(directory):
     return catalog
 
 
+ROUTE_LABEL = "org.drogular.hosting.routes"
+
+
+def route_id(catalog):
+    routes = [(name, site["host"], site["port"], site.get("target") == "mini-store",
+               site.get("internal", False)) for name, site in sorted(catalog.items())]
+    return hashlib.sha256(json.dumps(routes).encode()).hexdigest()
+
+
 def render(catalog, output):
     revision = dict(line.split("=", 1) for line in (ROOT / "website.lock").read_text().splitlines())["revision"]
     networks = {}
@@ -107,7 +117,7 @@ def render(catalog, output):
     include /etc/nginx/local/site.inc;
 {extra}}}
 """)
-    services["nginx"] = {"networks": list(networks)}
+    services["nginx"] = {"networks": list(networks), "labels": {ROUTE_LABEL: route_id(catalog)}}
     redirect = """server {
     listen 8081;
     server_name %s;

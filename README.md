@@ -64,6 +64,32 @@ curl --noproxy '*' --cacert .multisite/tls/cert.pem --resolve website.localhost:
 curl --noproxy '*' --cacert .multisite/tls/cert.pem --resolve store.localhost:443:127.0.0.1 https://store.localhost/demo
 ```
 
+### Manage one site
+
+Use the filename stem from `sites/` as `SITE`. These commands target the
+multi-site project regardless of `ENV`. Run `make build-multisite` first
+if the bundled images are missing.
+
+| Command | Behavior |
+| --- | --- |
+| `make site-list` | List configured names and URLs without contacting Docker. |
+| `make site-up SITE=website` | Start or update Website and wait for health. Start the shared proxy if needed. |
+| `make site-down SITE=mini-store` | Stop Mini Store and retain its container for log inspection. |
+| `make site-restart SITE=website` | Recreate Website with its current settings and wait for health. |
+| `make site-status SITE=mini-store` | Show the selected container, including a stopped one. |
+| `make site-logs SITE=website` | Print the last 100 log lines for Website. |
+
+Starting one site on an empty stack creates the shared networks and
+Nginx without starting other applications. A stopped site's URL can
+return a gateway error. The proxy stays up even after the last site
+stops. Use `make multi-down` to remove the entire stack.
+
+Single-site commands require an exact catalog name and exclude Nginx.
+A change to shared routes or networks requires `make multi-up`, which
+starts **all** configured sites. This also applies when upgrading a
+running proxy created before the routing label was introduced.
+`make multi-config` alone does not apply changes to a running proxy.
+
 ### Site catalog
 
 Each `sites/*.json` file defines one service. The filename without the

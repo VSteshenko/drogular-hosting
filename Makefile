@@ -19,8 +19,11 @@ compose := docker compose --env-file $(env_file) -p $(project) -f compose.yaml $
 https := docker compose -p drogular-hosting-https --env-file .env.production.example -f compose.yaml -f compose.production.yaml -f compose.https.yaml
 
 export MULTI_DIR := $(CURDIR)/.multisite
-multi := docker compose -p drogular-hosting-multi --env-file .env.production.example -f compose.multisite.yaml -f "$(MULTI_DIR)/compose.json"
+multi_project := drogular-hosting-multi
+multi := docker compose -p $(multi_project) --env-file .env.production.example -f compose.multisite.yaml -f "$(MULTI_DIR)/compose.json" $(multi_extra)
 
+site_targets := site-list site-up site-down site-restart site-status site-logs
+.PHONY: $(site_targets)
 .PHONY: multi-config multi-validate build-multisite multi-up multi-down multi-status test-multisite
 .PHONY: test-https https-up https-down https-status
 .PHONY: website-image verify-website build-website help up down restart status logs validate test test-integration
@@ -40,6 +43,9 @@ help:
 	@echo "  test      Run smoke tests for all three example environments"
 	@echo "  https-up / https-status / https-down  Manage the local HTTPS stack"
 	@echo "  build-multisite  Build Website and Mini Store"
+	@echo "  site-list  List configured site names and URLs"
+	@echo "  site-up / site-down / site-restart SITE=<name>  Manage one application"
+	@echo "  site-status / site-logs SITE=<name>  Inspect one application"
 	@echo "  multi-validate  Validate site files, Compose and Nginx"
 	@echo "  multi-up / multi-status / multi-down  Manage sites behind Nginx"
 	@echo "  test-multisite  Check isolated sites on temporary ports"
@@ -122,3 +128,6 @@ multi-down: .multisite/compose.json
 test-multisite:
 	python3 -B tests/sites.py
 	sh tests/multisite.sh
+
+$(site_targets):
+	@python3 -B scripts/site-control.py $@ $(multi)

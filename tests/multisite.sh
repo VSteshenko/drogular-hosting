@@ -29,7 +29,43 @@ trap 'compose down; rm -rf "$work"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
-compose up -d --wait --wait-timeout 60
+site() {
+    make -s MULTI_DIR="$MULTI_DIR" multi_project="$project" \
+        multi_extra="-f tests/compose.https.yaml" "$@"
+}
+identity() {
+    docker inspect --format '{{.Id}} {{.State.StartedAt}}' "$(compose ps -q "$1")"
+}
+site site-list | grep -q '^preview'
+for invalid in "" nginx unknown "website mini-store"; do
+    if site site-down SITE="$invalid" >"$work/invalid" 2>&1; then
+        echo "Unexpected acceptance of SITE=$invalid" >&2
+        exit 1
+    fi
+    grep -q 'Expected SITE=' "$work/invalid"
+done
+site site-up SITE=website
+test -z "$(compose ps -aq preview mini-store)"
+proxy_id=$(identity nginx)
+website_id=$(identity website)
+site site-up SITE=mini-store
+site site-up SITE=preview
+test "$(identity nginx)" = "$proxy_id"
+test "$(identity website)" = "$website_id"
+site site-status SITE=mini-store | grep -q 'healthy'
+site site-logs SITE=website >"$work/logs"
+# Regenerating files alone must not make a new route appear active.
+cp "$SITES_DIR/preview.json" "$work/original.json"
+sed 's/preview.localhost/changed.localhost/' "$work/original.json" > "$SITES_DIR/preview.json"
+python3 scripts/sites.py
+if site site-restart SITE=preview >"$work/drift" 2>&1; then
+    echo "Expected a stale routing table to be rejected" >&2
+    exit 1
+fi
+grep -q 'Site routes changed' "$work/drift"
+mv "$work/original.json" "$SITES_DIR/preview.json"
+python3 scripts/sites.py
+echo "Independent startup, inspection and routing checks passed"
 http=$(compose port nginx 8081)
 https=$(compose port nginx 8443)
 case "$http,$https" in
@@ -87,12 +123,25 @@ expect 200 "$store/__drogular/assets/ui.css"
 expect 403 -X POST -H "Origin: $website" "$store/demo/start"
 expect 302 -X POST -H "Origin: $store" "$store/demo/start"
 echo "Host routing and demo origin checks passed"
-compose stop mini-store
+preview_id=$(identity preview)
+site site-down SITE=mini-store
+test -z "$(compose ps --status running -q mini-store)"
+site site-status SITE=mini-store | grep -qi exited
+site site-logs SITE=mini-store >"$work/store-logs"
+site site-restart SITE=website
+test "$(identity website)" != "$website_id"
+test -z "$(compose ps --status running -q mini-store)"
+test "$(identity preview)" = "$preview_id"
+test "$(identity nginx)" = "$proxy_id"
 expect 200 "$website/de"
 echo "Website remained available while Mini Store was stopped"
-compose up -d --no-deps --wait --wait-timeout 45 mini-store
+site site-up SITE=mini-store
 expect 200 "$store/demo"
-compose stop website
+store_id=$(identity mini-store)
+site site-down SITE=website
+test "$(identity mini-store)" = "$store_id"
+test "$(identity preview)" = "$preview_id"
+test "$(identity nginx)" = "$proxy_id"
 expect 200 https://preview.localhost/
 expect 200 "$store/demo"
 echo "Mini Store remained available while Website was stopped"
