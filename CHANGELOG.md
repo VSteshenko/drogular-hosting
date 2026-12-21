@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased · 0.3
+
+- Route Website and Mini Store through one local HTTPS proxy with separate
+  backend networks and a shared two-name certificate.
+- Build both applications from the locked Website revision.
+- Test virtual hosts, demo session origins and independent service outages.
+
 ## 0.2.0
 
 This release supports local deployment and HTTPS testing. Public DNS,

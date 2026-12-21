@@ -2,15 +2,21 @@
 set -eu
 cd "$(dirname "$0")/.."
 umask 077
-mkdir -p .local-tls/server
+case "${1:-server}" in
+    server) name=drogular; alt=localhost ;;
+    multisite) name=website.localhost; alt=store.localhost ;;
+    *) exit 2 ;;
+esac
+dir=".local-tls/${1:-server}"
+mkdir -p "$dir"
 chmod 700 .local-tls
-chmod 755 .local-tls/server
-cd .local-tls/server
+chmod 755 "$dir"
+cd "$dir"
 if [ -s key.pem ] && [ -s cert.pem ] && openssl x509 -in cert.pem -checkend 86400 -noout >/dev/null; then
     exit 0
 fi
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
-    -days 30 -subj '/CN=drogular' -addext 'subjectAltName=DNS:drogular,DNS:localhost' \
+    -days 30 -subj "/CN=$name" -addext "subjectAltName=DNS:$name,DNS:$alt" \
     -addext 'basicConstraints=critical,CA:FALSE' -addext 'extendedKeyUsage=serverAuth' \
     -out cert.pem.new -keyout key.pem.new
 # Nginx runs under a separate UID. Only the private parent is accessible on the host.

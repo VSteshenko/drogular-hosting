@@ -1,6 +1,6 @@
 # drogular-hosting
 
-## 0.2.0 · Drogular Website
+## 0.3 · Local multi-site hosting
 
 Nginx proxies requests to `website:8080` on the Compose network. Only
 Nginx publishes a host port, bound to IPv4 loopback. Public ingress is disabled. A separate local stack supports HTTPS.
@@ -31,6 +31,43 @@ Open [Drogular Website](http://127.0.0.1:8090/). The `/healthz` endpoint
 checks Nginx only. Compose waits for the application's internal
 `/health/ready` check before starting Nginx. The proxy returns 404 for
 `/health` and `/__drogular` and their subpaths.
+
+### Two sites on one Nginx instance
+
+The optional multi-site stack runs two applications built from the same
+Website commit. It uses the production example and a separate Compose
+project, `drogular-hosting-multi`. The single-site commands still work.
+
+```sh
+make build-multisite
+make test-multisite
+make multi-up
+make multi-status
+```
+
+| Local URL | Docker service | Network |
+| --- | --- | --- |
+| [Website](https://website.localhost/) | `website:8080` | default |
+| [Mini Store](https://store.localhost/demo) | `mini-store:8083` | store |
+
+Only Nginx joins both networks. It binds to 127.0.0.1 on ports 80 and 443.
+Mini Store requires an exact HTTPS origin without a custom port. Keep
+both ports free for `make multi-up`. Run `make multi-down` to remove this
+stack. Demo sessions are in memory and disappear when the store stops.
+
+The self-signed certificate covers both names. Browsers may show a trust
+warning. To verify the sites without system DNS or trust changes, run
+
+```sh
+curl --noproxy '*' --cacert .local-tls/multisite/cert.pem --resolve website.localhost:443:127.0.0.1 https://website.localhost/
+curl --noproxy '*' --cacert .local-tls/multisite/cert.pem --resolve store.localhost:443:127.0.0.1 https://store.localhost/demo
+```
+
+`make test-multisite` runs on random loopback ports in a temporary project.
+It checks host routing, redirects, diagnostics, demo assets, POST origins
+and the availability of each site while the other application is stopped.
+It removes the temporary project on exit. The shared proxy rules live in
+`nginx/conf.d/proxy.inc`. The virtual hosts live in `nginx/multisite/`.
 
 ### Local HTTPS
 
