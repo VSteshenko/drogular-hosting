@@ -40,3 +40,6 @@ while IFS='=' read -r key ref; do
     grep -Fxq "$ref" "$work/images"
 done < "$work/registry.env"
 echo "Local registry round trip and Compose digest checks passed"
+if [ "${1:-}" = updates ]; then
+    . ./tests/updates.sh
+fi

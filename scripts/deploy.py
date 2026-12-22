@@ -1,0 +1,200 @@
+"""Reconcile one running multi-site service with a verified release."""
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+from registry import DIGEST, SHA, TARGETS, VERSION, require
+from sites import ROOT, ROUTE_LABEL, deployment, load, render, route_id, unique
+
+REPO = "VSteshenko/drogular-hosting"
+
+
+def version(value):
+    require(isinstance(value, str) and re.fullmatch(VERSION, value), "Expected a stable vX.Y.Z tag")
+    return tuple(map(int, value[1:].split(".")))
+
+
+def validate(data, registry="ghcr.io"):
+    version(data["version"])
+    for key in ("hosting", "website"):
+        require(re.fullmatch(SHA, data[key]), f"Invalid {key} revision")
+    require(data["platform"] == "linux/arm64", "Expected a Linux ARM64 release")
+    require(set(data["images"]) == set(TARGETS), "Incomplete image pair")
+    for target, image in data["images"].items():
+        prefix = f"{registry}/{REPO.lower()}/{target}@"
+        require(image.startswith(prefix) and re.fullmatch(DIGEST, image[len(prefix):]),
+                f"Invalid digest or repository for {target}")
+    return data
+
+
+def command(*args):
+    return subprocess.check_output(args, text=True, timeout=120).strip()
+
+
+def api(path):
+    return json.loads(command("gh", "api", "--hostname", "github.com", f"repos/{REPO}/{path}"))
+
+
+def latest():
+    tags = api("tags?per_page=100")
+    stable = [t for t in tags if re.fullmatch(VERSION, t["name"])]
+    if not stable:
+        return None
+    tag = max(stable, key=lambda t: version(t["name"]))
+    sha = tag["commit"]["sha"]
+    require(re.fullmatch(SHA, sha), "Invalid release commit")
+    runs = api(f"actions/workflows/hosting.yml/runs?event=push&status=success&head_sha={sha}")
+    for run in runs["workflow_runs"]:
+        if run["head_sha"] != sha or run["event"] != "push" or run["conclusion"] != "success":
+            continue
+        artifacts = api(f"actions/runs/{run['id']}/artifacts")["artifacts"]
+        name = f"registry-linux-arm64-{sha}"
+        if not any(a["name"] == name and not a["expired"] for a in artifacts):
+            continue
+        with tempfile.TemporaryDirectory() as folder:
+            command("gh", "run", "download", str(run["id"]), "--repo", f"github.com/{REPO}",
+                    "--name", name, "--dir", folder)
+            data = validate(json.loads((Path(folder) / "release.json").read_text(), object_pairs_hook=unique))
+        require(data["hosting"] == sha and data["version"] == tag["name"], "Artifact/tag mismatch")
+        return data
+    return None
+
+
+def inspect(container):
+    return json.loads(command("docker", "container", "inspect", container))[0]
+
+
+def check_version(current, candidate):
+    if not current:
+        return
+    old, new = version(current["version"]), version(candidate["version"])
+    require(new >= old, "Downgrade refused")
+    require(new != old or current == candidate, "Release metadata changed for the same version")
+
+
+def apply(name, catalog, output, compose, data, plan):
+    target = catalog[name]["target"]
+    candidate = {k: data[k] for k in ("version", "hosting", "website")}
+    candidate["image"] = pin = data["images"][target]
+    state = deployment(output, name, target)
+    current = state["current"] if state else None
+    check_version(current, candidate)
+
+    def running(service):
+        return command(*compose, "ps", "--status", "running", "-q", service)
+
+    container = running(name)
+    if not container:
+        print(f"{name}: stopped, skipping")
+        return
+    before = inspect(container)
+    reference = before["Config"]["Image"]
+    print(f"{name}: {reference} -> {pin} ({data['version']})", flush=True)
+    if current == candidate and reference == pin:
+        print("Already current")
+        return
+    proxy = running("nginx")
+    require(proxy and inspect(proxy)["Config"]["Labels"].get(ROUTE_LABEL) == route_id(catalog),
+            "Shared proxy is missing or out of date. Run make multi-up first.")
+    if plan:
+        return
+
+    subprocess.run(["docker", "pull", pin], check=True, timeout=600)
+    image = json.loads(command("docker", "image", "inspect", pin))[0]
+    require(image["Os"] == "linux" and image["Architecture"] == "arm64", "Unexpected platform")
+    require(image["Config"]["Labels"].get("org.opencontainers.image.revision") == data["website"],
+            "Unexpected Website revision")
+    require(running(name) == container and running("nginx") == proxy, "Stack changed during download")
+    if reference != pin:
+        with tempfile.TemporaryDirectory() as folder:
+            overlay = Path(folder) / "update.json"
+            overlay.write_text(json.dumps({"services": {name: {"image": pin}}}))
+            subprocess.run([*compose, "-f", str(overlay), "up", "-d", "--no-deps", "--pull", "never",
+                            "--wait", "--wait-timeout", "60", name], check=True)
+    after = inspect(running(name))
+    require(after["Image"] == image["Id"] and after["Config"]["Image"] == pin and
+            after["State"]["Health"]["Status"] == "healthy", "Updated container verification failed")
+    previous = state.get("previous") if state else None
+    if reference != pin:
+        previous = dict(current or {}) if current and current["image"] == reference else {}
+        previous.update(image=reference, image_id=before["Image"])
+    path = output / "deployments" / (name + ".json")
+    temp = path.with_suffix(".tmp")
+    temp.write_text(json.dumps({"target": target, "current": candidate, "previous": previous},
+                               indent=2) + "\n")
+    temp.replace(path)
+    render(catalog, output)
+    print(f"{name}: verified {data['version']}")
+
+
+def selection():
+    catalog = load(Path(os.environ.get("SITES_DIR", ROOT / "sites")))
+    name = os.environ.get("SITE", "")
+    require(name in catalog and catalog[name].get("target") in TARGETS,
+            "Set SITE to a configured Website or Mini Store service")
+    return catalog, name
+
+
+def reconcile(action, compose):
+    catalog, name = selection()
+    output = Path(os.environ["MULTI_DIR"])
+    source = os.environ.get("RELEASE")
+    registry = "ghcr.io"
+    if os.environ.get("TEST_REGISTRY"):
+        registry = os.environ["TEST_REGISTRY"]
+        require(re.fullmatch(r"127\.0\.0\.1:[0-9]{1,5}", registry) and source and
+                re.fullmatch(r"drogular-update-test-[0-9]+", compose[compose.index("-p") + 1]),
+                "Local registry only allowed in the disposable test project")
+    if not source and not shutil.which("gh"):
+        raise ValueError("Install GitHub CLI for discovery or pass RELEASE=/path/to/release.json")
+    data = (validate(json.loads(Path(source).read_text(), object_pairs_hook=unique), registry)
+            if source else latest())
+    if not data:
+        print("No stable release with an available verified artifact")
+        return
+    if not (output / "compose.json").exists():
+        print(f"{name}: no local deployment, skipping")
+        return
+    if action == "site-update-plan":
+        apply(name, catalog, output, compose, data, True)
+        return
+    directory = output / "deployments"
+    directory.mkdir(exist_ok=True)
+    with (directory / "update.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        apply(name, catalog, output, compose, data, False)
+
+
+def main(action, compose):
+    watch = action == "site-watch"
+    require(action in ("site-update", "site-update-plan", "site-watch"), "Unknown update command")
+    if watch:
+        selection()
+        require(os.environ.get("RELEASE") or shutil.which("gh"),
+                "Install GitHub CLI for discovery or pass RELEASE=/path/to/release.json")
+    interval = int(os.environ.get("INTERVAL", "900")) if watch else 900
+    require(not watch or interval >= 60, "Minimum polling interval is 60 seconds")
+    while True:
+        try:
+            reconcile(action, compose)
+        except (ValueError, KeyError, TypeError, AttributeError, OSError, subprocess.SubprocessError) as exc:
+            print(f"Update failed: {exc}", file=sys.stderr)
+            if not watch:
+                return 1
+        if not watch:
+            return 0
+        time.sleep(interval)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1], sys.argv[2:]))
+    except (ValueError, OSError, KeyboardInterrupt) as exc:
+        sys.exit(str(exc) or "Watcher stopped")

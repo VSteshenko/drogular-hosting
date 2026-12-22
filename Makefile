@@ -22,6 +22,8 @@ export MULTI_DIR := $(CURDIR)/.multisite
 multi_project := drogular-hosting-multi
 multi := docker compose -p $(multi_project) --env-file .env.production.example -f compose.multisite.yaml -f "$(MULTI_DIR)/compose.json" $(multi_extra)
 
+update_targets := site-update-plan site-update site-watch
+.PHONY: $(update_targets) update-check test-updates
 site_targets := site-list site-up site-down site-restart site-status site-logs
 .PHONY: $(site_targets)
 .PHONY: check-lock pin-website ci package-images registry-plan test-registry registry-check
@@ -52,6 +54,9 @@ help:
 	@echo "  build-multisite  Build Website and Mini Store"
 	@echo "  verify-multisite  Recompile both applications and compare image IDs"
 	@echo "  test-release  Run single-site, HTTPS and multi-site regression suites"
+	@echo "  site-update-plan / site-update SITE=<name> [RELEASE=<file>]  Preview or apply a release"
+	@echo "  site-watch SITE=<name> [INTERVAL=900]  Watch for stable releases"
+	@echo "  test-updates  Verify deployments against a temporary local registry"
 	@echo "  site-list  List configured site names and URLs"
 	@echo "  site-up / site-down / site-restart SITE=<name>  Manage one application"
 	@echo "  site-status / site-logs SITE=<name>  Inspect one application"
@@ -153,7 +158,7 @@ check-lock:
 pin-website:
 	@python3 scripts/website_lock.py --set "$$REVISION"
 
-ci: check-lock registry-check
+ci: check-lock registry-check update-check
 	$(MAKE) build-multisite
 	$(MAKE) test-release
 
@@ -168,3 +173,12 @@ registry-check:
 
 test-registry: registry-check package-images
 	sh tests/registry.sh
+
+$(update_targets):
+	@python3 -B scripts/deploy.py $@ $(multi)
+
+update-check:
+	python3 -B tests/deploy.py
+
+test-updates: update-check package-images
+	sh tests/registry.sh updates

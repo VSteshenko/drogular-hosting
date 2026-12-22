@@ -300,27 +300,66 @@ records the hosting version, both Git revisions, platform and image pins.
 The two registry writes are separate operations. A failed run can leave
 partial tags. Deploy only the pair from a completed artifact.
 
-For a manual local trial on ARM64, authenticate Docker for read access
-if needed, extract the trusted artifact, and export the two variables in
-a subshell. This updates the entire local multi-site project.
+### Per-site updates
+
+Use the multi-site stack on Linux ARM64 containers. Authenticate Docker for
+read access to the GHCR packages if necessary. Only running sites based on
+the bundled `website` and `mini-store` targets are eligible. The updater does
+not change the hosting checkout, site files, Nginx or other applications.
+
+To use a trusted `release.json` extracted from the registry artifact:
 
 ```sh
-(
-  set -a
-  . ./registry.env
-  set +a
-  make multi-up
-)
+make site-update-plan SITE=website RELEASE=/path/to/release.json
+make site-update SITE=website RELEASE=/path/to/release.json
+make site-status SITE=website
 ```
 
-The workflow does not modify running containers. Keep a previous verified
-artifact for rollback. To test without GitHub credentials:
+Omit `RELEASE` to discover the newest stable tag among the latest 100 tags
+of `VSteshenko/drogular-hosting`. This requires GitHub CLI (`gh`) signed in
+to github.com with repository and Actions read access. Discovery checks
+successful push runs of `hosting.yml` at that tag's commit, downloads the
+unexpired registry artifact and matches its version and hosting SHA.
+When the newest tag lacks a verified artifact, no older release is selected.
+
+```sh
+make site-update-plan SITE=mini-store
+make site-update SITE=mini-store
+make site-watch SITE=website INTERVAL=900
+```
+
+The foreground watcher checks immediately, then every 900 seconds by
+default (minimum 60). Stop with Ctrl+C. With `RELEASE` set it rereads that
+file each cycle. No watcher starts during `multi-up` or CI. Use one watcher
+per selected site. Concurrent deployments share a lock. A busy watcher
+retries on the next poll.
+
+The plan does not pull or restart containers. Applying a release validates
+the image pair, SHA-256 references, ARM64 platform and Website revision
+label. It pulls only the selected image, waits for Docker health and checks
+the running image ID. Reapplying the same deployment skips recreation.
+Older versions and changed metadata for an already recorded version are
+rejected. Only trust files obtained from the release workflow.
+
+Successful updates record the current pin and previous image reference
+and ID under `.multisite/deployments/<site>.json`. A saved pin takes
+precedence over the target's default image and shell overrides for that
+site across restarts and configuration regeneration. Keep the previous
+image and deployment state. Recreating a container can briefly interrupt
+traffic and clears in-memory sessions. If startup fails, the saved pin is
+not advanced. Inspect `site-status` and `site-logs` before restarting the
+site. Automatic rollback is not included in this stage.
+
+### Local registry and update tests
+
+To test without GitHub credentials:
 
 ```sh
 make registry-plan VERSION=v0.4.0
 make registry-check
 make build-multisite
 make test-registry
+make test-updates
 ```
 
 The plan prints names only. The integration test packages the local
@@ -328,6 +367,11 @@ ARM64 images, starts a temporary registry on Docker Engine loopback
 using host networking, pushes and pulls both images, checks Compose
 resolution and removes its registry and test tags. The test needs Docker
 with Linux host networking. It does not contact GHCR.
+
+`make update-check` runs offline metadata, discovery and polling tests.
+`make test-updates` additionally starts three temporary sites, updates
+Website from a distinct local image, verifies pin persistence and confirms
+that Mini Store, Preview and Nginx retain their original containers.
 
 ### Release verification
 

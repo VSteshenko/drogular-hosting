@@ -84,6 +84,15 @@ def route_id(catalog):
     return hashlib.sha256(json.dumps(routes).encode()).hexdigest()
 
 
+def deployment(output, name, target):
+    path = output / "deployments" / (name + ".json")
+    if target and path.exists():
+        state = json.loads(path.read_text())
+        if state["target"] == target:
+            return state
+    return None
+
+
 def render(catalog, output):
     revision = dict(line.split("=", 1) for line in (ROOT / "website.lock").read_text().splitlines())["revision"]
     networks = {}
@@ -100,6 +109,9 @@ def render(catalog, output):
             image = "${" + variable + ":-drogular-" + target + ":git-" + revision + "}"
         else:
             image = site["image"]
+        state = deployment(output, name, target)
+        if state:
+            image = state["current"]["image"]
         if target == "mini-store":
             env["MINISTORE_DEMO_PUBLIC_ORIGIN"] = "https://" + host
             extra = "    include /etc/nginx/local/mini-store.inc;\n"

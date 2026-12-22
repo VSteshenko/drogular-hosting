@@ -2,6 +2,8 @@
 
 ## Unreleased · 0.4
 
+- Plan and apply per-site digest updates from a registry artifact. Add
+  optional foreground polling, persistent pins and previous-image records.
 - Publish tested ARM64 Website and Mini Store images to GHCR on stable
   version tag pushes. Export verified digest references and release metadata.
 - Add registry planning, bundle validation and local round-trip tests.
