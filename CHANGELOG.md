@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased · 0.4
+
+- Run ARM64 builds and regression tests in GitHub Actions and locally.
+- Package tested application images and checksums for version tag pushes.
+- Validate and update Website pins together. Optionally propose tested
+  upstream revisions in draft pull requests.
+
 ## 0.3.0
 
 This release adds local multi-site hosting. Existing single-site commands

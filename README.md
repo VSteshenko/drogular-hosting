@@ -1,6 +1,6 @@
 # drogular-hosting
 
-## 0.3.0 · Local multi-site hosting
+## 0.4 · Hosting CI and delivery (in development)
 
 Run Drogular Website alone or host multiple applications behind one
 Nginx instance. Each site has its own Docker network and resource limits.
@@ -214,12 +214,60 @@ The second build recompiles Website while sharing the toolchain and runtime cach
 repositories, upstream dependency tags and the native architecture can
 affect a cold build. For deployment, record the registry digest separately.
 
-To update Website, edit the commit in `website.lock`, update the tag in
-`compose.yaml` and the three env examples using `make website-image`, then
-run `make verify-multisite` and `make test-release`. Review any existing env overrides,
-including the old `drogular-website:e2c` tag, before running `make up`.
-The build refuses to replace a different local image at the same tag.
-To roll back, set `WEBSITE_IMAGE` to the previous image and run `make up`.
+### CI and Website updates
+
+[Hosting CI and delivery](.github/workflows/hosting.yml) runs on pull
+requests, pushes to main, version tags matching `v*` and manual dispatch.
+The Linux ARM64 job checks out the public Website repository at the locked
+commit, builds both application images and runs the full regression suite.
+Builds and tests use read-only repository permissions.
+
+Run the same pipeline locally with `make ci`. To test a different Website
+revision, fetch it in the Website checkout first. From the hosting root:
+
+```sh
+previous=$(python3 scripts/website_lock.py)
+make pin-website REVISION="$(git -C ../drogular-website rev-parse origin/main)"
+make ci
+git diff -- website.lock compose.yaml .env.example .env.staging.example .env.production.example
+```
+
+`make check-lock` checks all five pins and runs update tests. To restore
+the previous revision in the same shell, run
+`make pin-website REVISION="$previous"`. Rebuild or reload the previous
+images if necessary and run `make multi-up` to apply them. Review shell
+and private env overrides before switching versions. Pin changes alone
+do not modify running containers.
+
+#### Optional scheduled updates
+
+Set the repository Actions variable `WEBSITE_AUTO_UPDATE` to `true` to
+enable the daily check at 05:27 UTC. Allow GitHub Actions to create pull
+requests in the repository settings. The scheduler compares Website main
+with the lock and skips the build if they match. A changed revision must
+pass CI before a separate write-enabled job proposes the five pin changes
+in a draft PR. The job starts from a fresh hosting checkout and never runs
+the candidate's code. A previous PR for the same SHA suppresses duplicate
+proposals, including after closure. There is no automatic merge or server
+deployment. The draft links to its verification run.
+
+#### Application image bundles
+
+On version tag pushes, the workflow uploads an ARM64 artifact for 14 days.
+For local packaging after a successful `make ci`, run `make package-images`.
+The output in `dist/images/` contains the two application images, platform
+and image IDs, the Website lock and SHA-256 checksums. Nginx is separately
+pinned in Compose. Use the matching hosting checkout and a compatible
+Docker host. In the extracted artifact directory, verify before loading:
+
+```sh
+shasum -a 256 -c SHA256SUMS
+cat images.txt
+docker image load -i images.tar.gz
+```
+
+Loading restores the recorded image tags. Check for local tag conflicts
+first. Keep the previous verified bundle for rollback.
 
 ### Release verification
 

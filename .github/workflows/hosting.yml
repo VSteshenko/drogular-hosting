@@ -1,0 +1,125 @@
+name: Hosting CI and delivery
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+  schedule:
+    - cron: '27 5 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hosting-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  resolve:
+    if: github.event_name != 'schedule' || vars.WEBSITE_AUTO_UPDATE == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      revision: ${{ steps.pin.outputs.revision }}
+      changed: ${{ steps.pin.outputs.changed }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Validate pins and resolve the candidate
+        id: pin
+        shell: bash
+        run: |
+          set -euo pipefail
+          make check-lock
+          current=$(python3 scripts/website_lock.py)
+          revision=$current
+          changed=false
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+            revision=$(git ls-remote --exit-code https://github.com/VSteshenko/drogular-website.git refs/heads/main | cut -f1)
+            [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+            if [[ "$revision" != "$current" ]]; then changed=true; fi
+          fi
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+
+  verify:
+    needs: resolve
+    if: github.event_name != 'schedule' || needs.resolve.outputs.changed == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    env:
+      REVISION: ${{ needs.resolve.outputs.revision }}
+      WEBSITE_DIR: ${{ github.workspace }}/drogular-website
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Check out the exact public Website commit
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: VSteshenko/drogular-website
+          ref: ${{ needs.resolve.outputs.revision }}
+          path: drogular-website
+          persist-credentials: false
+      - name: Apply the scheduled candidate to this disposable checkout
+        if: github.event_name == 'schedule'
+        run: make pin-website
+      - name: Build and test both applications
+        run: make ci
+      - name: Package tested images
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        run: make package-images
+      - name: Retain the ARM64 delivery bundle
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hosting-linux-arm64-${{ github.sha }}
+          path: |
+            dist/images/images.tar.gz
+            dist/images/images.txt
+            dist/images/website.lock
+            dist/images/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  propose:
+    needs: [resolve, verify]
+    if: github.event_name == 'schedule' && needs.resolve.outputs.changed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - name: Propose only the tested pin changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ needs.resolve.outputs.revision }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$REVISION" =~ ^[0-9a-f]{40}$ ]]
+          branch="codex/website-$REVISION"
+          if [[ -n "$(gh pr list --head "$branch" --state all --json number --jq '.[].number')" ]]; then
+            echo "A proposal already exists for $REVISION"
+            exit 0
+          fi
+          git switch -c "$branch"
+          make pin-website
+          git add website.lock compose.yaml .env.example .env.staging.example .env.production.example
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Update Website to $REVISION"
+          # A previous run may have pushed the branch before PR creation failed.
+          if [[ -n "$(git ls-remote origin "refs/heads/$branch")" ]]; then
+            git fetch --depth=1 origin "refs/heads/$branch"
+            git diff --exit-code HEAD FETCH_HEAD
+          else
+            git push origin "HEAD:refs/heads/$branch"
+          fi
+          gh pr create --draft --base "$GITHUB_REF_NAME" --head "$branch" \
+            --title "Update Drogular Website to ${REVISION:0:12}" \
+            --body "Both images passed the [hosting regression suite]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID). Review before merging."

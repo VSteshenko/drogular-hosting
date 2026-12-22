@@ -24,6 +24,7 @@ multi := docker compose -p $(multi_project) --env-file .env.production.example -
 
 site_targets := site-list site-up site-down site-restart site-status site-logs
 .PHONY: $(site_targets)
+.PHONY: check-lock pin-website ci package-images
 .PHONY: verify-multisite test-release multi-config multi-validate build-multisite multi-up multi-down multi-status test-multisite
 .PHONY: test-https https-up https-down https-status
 .PHONY: website-image verify-website build-website help up down restart status logs validate test test-integration
@@ -31,6 +32,10 @@ site_targets := site-list site-up site-down site-restart site-status site-logs
 help:
 	@echo "Usage: make <target> [ENV=local|staging|production]"
 	@echo "Selected: $(ENV) ($(env_file))"
+	@echo "  check-lock  Check the Website revision and default image tags"
+	@echo "  pin-website REVISION=<sha>  Update the locked Website commit"
+	@echo "  ci  Check pins, build both applications and run release tests"
+	@echo "  package-images  Export both application images and checksums"
 	@echo "  build-website  Build the locked Website commit"
 	@echo "  verify-website Compare two local builds and tag the result"
 	@echo "  website-image  Print the locked Website tag"
@@ -138,3 +143,17 @@ test-multisite:
 
 $(site_targets):
 	@python3 -B scripts/site-control.py $@ $(multi)
+
+check-lock:
+	@python3 scripts/website_lock.py
+	@python3 -B tests/website_lock.py
+
+pin-website:
+	@python3 scripts/website_lock.py --set "$$REVISION"
+
+ci: check-lock
+	$(MAKE) build-multisite
+	$(MAKE) test-release
+
+package-images: check-lock
+	bash scripts/package-images.sh
