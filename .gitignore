@@ -7,3 +7,4 @@
 .local-tls/
 .multisite/
 /dist/images/
+/dist/registry/

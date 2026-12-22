@@ -24,6 +24,7 @@ jobs:
     outputs:
       revision: ${{ steps.pin.outputs.revision }}
       changed: ${{ steps.pin.outputs.changed }}
+      release: ${{ steps.pin.outputs.release }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -44,12 +45,18 @@ jobs:
           fi
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
           echo "changed=$changed" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]] &&
+             python3 -B scripts/registry.py plan --version "$GITHUB_REF_NAME"; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
 
   verify:
     needs: resolve
     if: github.event_name != 'schedule' || needs.resolve.outputs.changed == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
+    outputs:
+      bundle: ${{ steps.bundle.outputs.artifact-id }}
     env:
       REVISION: ${{ needs.resolve.outputs.revision }}
       WEBSITE_DIR: ${{ github.workspace }}/drogular-website
@@ -73,6 +80,7 @@ jobs:
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         run: make package-images
       - name: Retain the ARM64 delivery bundle
+        id: bundle
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -85,6 +93,52 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+
+  publish:
+    needs: [resolve, verify]
+    if: github.event_name == 'push' && github.ref_type == 'tag' && needs.resolve.outputs.release == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Download the tested bundle from this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.verify.outputs.bundle }}
+          merge-multiple: true
+          path: dist/images
+      - name: Publish and verify both images by digest
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          export DOCKER_CONFIG
+          DOCKER_CONFIG=$(mktemp -d)
+          trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          unset GHCR_TOKEN
+          python3 -B scripts/registry.py publish
+          {
+            echo '### GHCR release images'
+            echo '```'
+            cat dist/registry/registry.env
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain the verified digest references
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: registry-linux-arm64-${{ github.sha }}
+          path: |
+            dist/registry/release.json
+            dist/registry/registry.env
+          if-no-files-found: error
+          retention-days: 90
 
   propose:
     needs: [resolve, verify]

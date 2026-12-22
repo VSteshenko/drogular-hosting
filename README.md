@@ -269,6 +269,66 @@ docker image load -i images.tar.gz
 Loading restores the recorded image tags. Check for local tag conflicts
 first. Keep the previous verified bundle for rollback.
 
+### GitHub Container Registry
+
+A push of a stable hosting tag such as `v0.4.0` runs the full CI pipeline
+and then a separate publishing job. Branches, pull requests, prereleases,
+manual runs and scheduled updates cannot trigger this job. Only the publisher
+requests `packages: write`. It authenticates to GHCR using the job token.
+Allow package creation for the repository owner and grant the hosting
+repository write access if either package already exists.
+
+The publisher downloads the tested ARM64 bundle from the same workflow
+run. It checks the checksums, Website lock, platform, application revision
+labels and both image IDs before pushing. It does not rebuild the images.
+
+| Package | Compose variable |
+| --- | --- |
+| `ghcr.io/vsteshenko/drogular-hosting/website` | `WEBSITE_IMAGE` |
+| `ghcr.io/vsteshenko/drogular-hosting/mini-store` | `MINISTORE_IMAGE` |
+
+Both packages receive a `sha-<full hosting commit>` tag. The application
+source revision comes from `website.lock` and is recorded separately.
+After both images pass a pull by digest and an image ID comparison, the
+publisher applies the hosting version tag to each package. No `latest`
+tag is created. Tags may move on a rerun. Use the complete digest references
+from a successful run for deployment and rollback.
+
+The job summary shows both references. The `registry-linux-arm64-<commit>`
+artifact contains `registry.env` and `release.json` for 90 days. The JSON
+records the hosting version, both Git revisions, platform and image pins.
+The two registry writes are separate operations. A failed run can leave
+partial tags. Deploy only the pair from a completed artifact.
+
+For a manual local trial on ARM64, authenticate Docker for read access
+if needed, extract the trusted artifact, and export the two variables in
+a subshell. This updates the entire local multi-site project.
+
+```sh
+(
+  set -a
+  . ./registry.env
+  set +a
+  make multi-up
+)
+```
+
+The workflow does not modify running containers. Keep a previous verified
+artifact for rollback. To test without GitHub credentials:
+
+```sh
+make registry-plan VERSION=v0.4.0
+make registry-check
+make build-multisite
+make test-registry
+```
+
+The plan prints names only. The integration test packages the local
+ARM64 images, starts a temporary registry on Docker Engine loopback
+using host networking, pushes and pulls both images, checks Compose
+resolution and removes its registry and test tags. The test needs Docker
+with Linux host networking. It does not contact GHCR.
+
 ### Release verification
 
 Run the following commands at the repository root with the locked

@@ -2,6 +2,9 @@
 
 ## Unreleased · 0.4
 
+- Publish tested ARM64 Website and Mini Store images to GHCR on stable
+  version tag pushes. Export verified digest references and release metadata.
+- Add registry planning, bundle validation and local round-trip tests.
 - Run ARM64 builds and regression tests in GitHub Actions and locally.
 - Package tested application images and checksums for version tag pushes.
 - Validate and update Website pins together. Optionally propose tested

@@ -24,7 +24,7 @@ multi := docker compose -p $(multi_project) --env-file .env.production.example -
 
 site_targets := site-list site-up site-down site-restart site-status site-logs
 .PHONY: $(site_targets)
-.PHONY: check-lock pin-website ci package-images
+.PHONY: check-lock pin-website ci package-images registry-plan test-registry registry-check
 .PHONY: verify-multisite test-release multi-config multi-validate build-multisite multi-up multi-down multi-status test-multisite
 .PHONY: test-https https-up https-down https-status
 .PHONY: website-image verify-website build-website help up down restart status logs validate test test-integration
@@ -35,6 +35,8 @@ help:
 	@echo "  check-lock  Check the Website revision and default image tags"
 	@echo "  pin-website REVISION=<sha>  Update the locked Website commit"
 	@echo "  ci  Check pins, build both applications and run release tests"
+	@echo "  registry-plan VERSION=vX.Y.Z  Print GHCR tags without pushing"
+	@echo "  test-registry  Check push and pull with a temporary local registry"
 	@echo "  package-images  Export both application images and checksums"
 	@echo "  build-website  Build the locked Website commit"
 	@echo "  verify-website Compare two local builds and tag the result"
@@ -151,9 +153,18 @@ check-lock:
 pin-website:
 	@python3 scripts/website_lock.py --set "$$REVISION"
 
-ci: check-lock
+ci: check-lock registry-check
 	$(MAKE) build-multisite
 	$(MAKE) test-release
 
 package-images: check-lock
 	bash scripts/package-images.sh
+
+registry-plan:
+	@python3 -B scripts/registry.py plan --version "$$VERSION"
+
+registry-check:
+	python3 -B tests/registry.py
+
+test-registry: registry-check package-images
+	sh tests/registry.sh
