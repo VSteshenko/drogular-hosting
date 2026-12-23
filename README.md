@@ -1,6 +1,6 @@
 # drogular-hosting
 
-## 0.4 · Hosting CI and delivery (in development)
+## 0.4.0 · Hosting CI and delivery
 
 Run Drogular Website alone or host multiple applications behind one
 Nginx instance. Each site has its own Docker network and resource limits.
@@ -293,6 +293,10 @@ After both images pass a pull by digest and an image ID comparison, the
 publisher applies the hosting version tag to each package. No `latest`
 tag is created. Tags may move on a rerun. Use the complete digest references
 from a successful run for deployment and rollback.
+
+After publication succeeds, a separate job creates a GitHub Release with
+the source archive, its SHA-256 checksum, `registry.env` and `release.json`.
+Reruns preserve the original release assets even if image tags move.
 
 The job summary shows both references. The `registry-linux-arm64-<commit>`
 artifact contains `registry.env` and `release.json` for 90 days. The JSON

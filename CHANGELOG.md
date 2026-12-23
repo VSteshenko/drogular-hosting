@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased · 0.4
+## 0.4.0
+
+- Attach the source archive, checksum and verified ARM64 image references
+  to each new stable GitHub Release after publication succeeds.
 
 - Verify Docker health and HTTPS before and after each site update. Restore
   the previous local image on failure and skip rejected digests in the watcher.
