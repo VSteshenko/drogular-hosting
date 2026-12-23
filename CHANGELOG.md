@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased · 0.5
+
+- Report multi-site Docker health, restart counts and built-in HTTPS checks
+  with `make monitor`.
+- Save local configuration snapshots with `make backup` and check their
+  integrity with `make backup-verify`.
+
 ## 0.4.0
 
 - Attach the source archive, checksum and verified ARM64 image references

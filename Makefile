@@ -32,6 +32,8 @@ site_targets := site-list site-up site-down site-restart site-status site-logs
 .PHONY: website-image verify-website build-website help up down restart status logs validate test test-integration
 
 help:
+	@echo "  monitor  Report multi-site health as JSON"
+	@echo "  backup / backup-verify BACKUP=<file>  Save or check a configuration snapshot"
 	@echo "Usage: make <target> [ENV=local|staging|production]"
 	@echo "Selected: $(ENV) ($(env_file))"
 	@echo "  check-lock  Check the Website revision and default image tags"
@@ -158,7 +160,7 @@ check-lock:
 pin-website:
 	@python3 scripts/website_lock.py --set "$$REVISION"
 
-ci: check-lock registry-check update-check
+ci: operations-check check-lock registry-check update-check
 	$(MAKE) build-multisite
 	$(MAKE) test-release
 
@@ -182,3 +184,13 @@ update-check:
 
 test-updates: update-check package-images
 	sh tests/registry.sh updates
+
+.PHONY: monitor backup backup-verify operations-check
+monitor:
+	@python3 -B scripts/operations.py monitor $(multi)
+
+backup backup-verify:
+	@python3 -B scripts/operations.py $@
+
+operations-check:
+	python3 -B tests/operations.py

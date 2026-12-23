@@ -124,6 +124,7 @@ expect 200 "$store/__drogular/assets/interactions.js"
 expect 200 "$store/__drogular/assets/ui.css"
 expect 403 -X POST -H "Origin: $website" "$store/demo/start"
 expect 302 -X POST -H "Origin: $store" "$store/demo/start"
+site monitor >"$work/health.json"
 echo "Host routing and demo origin checks passed"
 # Terminate the test process from inside the container so Docker observes
 # an application exit rather than a manual stop of the service.
@@ -148,6 +149,16 @@ expect 200 https://preview.localhost/
 echo "Preview restarted automatically while both other sites stayed available"
 preview_id=$(identity preview)
 site site-down SITE=mini-store
+if site monitor >"$work/stopped.json"; then
+    echo "Monitor missed a stopped site" >&2
+    exit 1
+fi
+python3 - "$work/stopped.json" <<'PYTHON'
+import json, sys
+report = json.load(open(sys.argv[1]))
+assert report["mini-store"]["status"] == "not-running"
+assert report["website"]["https"] and report["preview"]["healthy"]
+PYTHON
 test -z "$(compose ps --status running -q mini-store)"
 site site-status SITE=mini-store | grep -qi exited
 site site-logs SITE=mini-store >"$work/store-logs"

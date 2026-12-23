@@ -8,3 +8,4 @@
 .multisite/
 /dist/images/
 /dist/registry/
+/backups/

@@ -1,6 +1,6 @@
 # drogular-hosting
 
-## 0.4.0 · Hosting CI and delivery
+## 0.5 · Monitoring and backups (in development)
 
 Run Drogular Website alone or host multiple applications behind one
 Nginx instance. Each site has its own Docker network and resource limits.
@@ -400,6 +400,34 @@ Website from a distinct local image, verifies pin persistence and confirms
 that Mini Store, Preview and Nginx retain their original containers.
 It then deploys a deliberately unhealthy Website image and checks the
 restored image ID, digest, HTTPS response and deployment record.
+
+### Multi-site monitoring and configuration backups
+
+Run `make monitor` after `make multi-up`. It prints one JSON object keyed by
+service name and exits nonzero if any service fails, including intentionally
+stopped sites. Each entry reports Docker health and, for running containers,
+restart count. Built-in sites also require HTTP 200 over verified local HTTPS
+at `/` (Website) or `/demo` (Mini Store). A null `https` means the probe did
+not run. Custom images and Nginx use Docker health only. The command does
+not start or restart services.
+
+Create a local snapshot without starting Docker and check its integrity.
+
+```sh
+snapshot=$(make -s backup) && make backup-verify BACKUP="$snapshot"
+```
+
+Each run writes a new private JSON file under `backups/` with a UTC timestamp,
+the validated site catalog, `website.lock` and existing deployment and failure
+records for configured sites. Avoid editing the catalog during capture.
+A concurrent deployment blocks the snapshot. Retry after the update ends.
+
+Treat snapshots as sensitive. Site environment values are stored in plain
+text. Copy them to protected storage outside this host. The embedded SHA-256
+checksum detects accidental changes and provides no proof of origin.
+Snapshots exclude TLS files, separate environment files, Docker images,
+application data and volumes. Keep the matching hosting checkout separately.
+Scheduling, retention and automated restoration are outside this stage.
 
 ### Release verification
 
