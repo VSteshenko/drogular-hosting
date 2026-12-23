@@ -1,28 +1,36 @@
-"""One-shot multi-site monitoring and configuration snapshots."""
+"""Multi-site monitoring and configuration snapshots."""
+from contextlib import closing
 from datetime import datetime, timezone
 import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 
 from deploy import check_https, inspect, running
 from sites import ROOT, load, unique
 
 
-def monitor(compose, output, catalog):
+def collect(compose, output, catalog, stats=False):
+    containers = {}
     report = {}
     for name in ["nginx", *catalog]:
         item = report[name] = {"healthy": False, "https": None}
+        if stats:
+            item["resources"] = None
         try:
             container = running(compose, name)
             if not container:
                 item["status"] = "not-running"
                 continue
             info = inspect(container)
+            if stats:
+                containers[info["Id"]] = name
             state = info["State"]
             item["restarts"] = info["RestartCount"]
             item["status"] = state.get("Health", {}).get("Status", state["Status"])
@@ -35,8 +43,94 @@ def monitor(compose, output, catalog):
             item["healthy"] = True
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             item["error"] = str(error)
+    if stats:
+        resources(containers, report)
+    return report
+
+
+def monitor(compose, output, catalog):
+    report = collect(compose, output, catalog)
     print(json.dumps(report, indent=2))
     return int(any(not item["healthy"] for item in report.values()))
+
+
+def number(key, default, minimum, maximum):
+    value = int(os.getenv(key, str(default)))
+    if not minimum <= value <= maximum:
+        raise ValueError(f"{key} must be between {minimum} and {maximum}")
+    return value
+
+
+def resources(containers, report):
+    if not containers:
+        return
+    try:
+        lines = subprocess.check_output(
+            ["docker", "stats", "--no-stream", "--no-trunc", "--format", "{{json .}}", *containers],
+            text=True, timeout=15)
+        for line in lines.splitlines():
+            row = json.loads(line)
+            name = containers.get(row["ID"])
+            if name:
+                report[name]["resources"] = {
+                    "cpu_percent": float(row["CPUPerc"].rstrip("%")),
+                    "memory_percent": float(row["MemPerc"].rstrip("%")),
+                    "pids": int(row["PIDs"]),
+                }
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        # Resource collection is optional and must not hide health failures.
+        return
+
+
+def sample(compose, output, sites):
+    start = time.monotonic()
+    record = {"timestamp": datetime.now(timezone.utc).isoformat(), "services": {}, "healthy": False}
+    try:
+        report = collect(compose, output, load(sites), stats=True)
+        record.update(services=report, healthy=all(s["healthy"] for s in report.values()))
+    except (ValueError, OSError):
+        record["error"] = "Could not load the site catalog"
+    record["duration_ms"] = round((time.monotonic() - start) * 1000)
+    return record
+
+
+def watch(compose, output, sites):
+    interval = number("INTERVAL", 60, 1, 86400)
+    count = number("COUNT", 0, 0, 1000000)
+    keep = number("KEEP", 1440, 1, 100000)
+    folder = output / "monitor"
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (folder / "writer.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError("A monitor is already running")
+        with closing(sqlite3.connect(folder / "history.sqlite3")) as db:
+            db.execute("CREATE TABLE IF NOT EXISTS samples (id INTEGER PRIMARY KEY, payload TEXT NOT NULL)")
+            while True:
+                payload = json.dumps(sample(compose, output, sites), allow_nan=False)
+                with db:
+                    db.execute("INSERT INTO samples(payload) VALUES (?)", (payload,))
+                    db.execute("DELETE FROM samples WHERE id <= "
+                               "(SELECT id FROM samples ORDER BY id DESC LIMIT 1 OFFSET ?)", (keep,))
+                print(payload, flush=True)
+                if count:
+                    count -= 1
+                    if not count:
+                        return 0
+                time.sleep(interval)
+
+
+def history(output):
+    limit = number("LIMIT", 20, 1, 100000)
+    path = output / "monitor/history.sqlite3"
+    if not path.exists():
+        print("[]")
+        return 0
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        rows = db.execute("SELECT payload FROM samples ORDER BY id DESC LIMIT ?", (limit,))
+        print("[" + ",\n".join(row[0] for row in rows) + "]")
+    return 0
 
 
 def checksum(data):
@@ -90,6 +184,10 @@ def main(action, compose):
         return 0
     sites = Path(os.environ.get("SITES_DIR", ROOT / "sites"))
     output = Path(os.environ["MULTI_DIR"])
+    if action == "monitor-history":
+        return history(output)
+    if action == "monitor-watch":
+        return watch(compose, output, sites)
     if action == "monitor":
         return monitor(compose, output, load(sites))
     if action == "backup":
@@ -101,5 +199,7 @@ def main(action, compose):
 if __name__ == "__main__":
     try:
         sys.exit(main(sys.argv[1], sys.argv[2:]))
-    except (OSError, ValueError, KeyError, TypeError) as error:
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as error:
         sys.exit(str(error))

@@ -2,6 +2,9 @@
 
 ## Unreleased · 0.5
 
+- Collect health, CPU, memory and PID samples with `make monitor-watch`.
+  Read bounded local SQLite history with `make monitor-history`.
+
 - Report multi-site Docker health, restart counts and built-in HTTPS checks
   with `make monitor`.
 - Save local configuration snapshots with `make backup` and check their

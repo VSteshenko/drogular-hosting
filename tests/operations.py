@@ -1,12 +1,81 @@
+from contextlib import redirect_stdout
 import fcntl
+import io
 import json
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import operations
 from operations import ROOT, backup, verify
+
+
+class Monitoring(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        env = patch.dict("os.environ", {"INTERVAL": "1", "KEEP": "2", "COUNT": "3", "LIMIT": "20"})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def read(self):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            operations.history(self.root)
+        return json.loads(out.getvalue())
+
+    @patch("operations.time.sleep")
+    def test_retention_and_recovery(self, sleep):
+        self.assertEqual(self.read(), [])
+        out = io.StringIO()
+        with patch("operations.collect", side_effect=[
+                {"nginx": {"healthy": True}}, {"nginx": {"healthy": False}},
+                {"nginx": {"healthy": True}}]), redirect_stdout(out):
+            operations.watch([], self.root, ROOT / "sites")
+        records = [json.loads(line) for line in out.getvalue().splitlines()]
+        self.assertEqual(len(records), 3)
+        self.assertEqual(sleep.call_count, 2)
+        self.assertEqual(self.read(), records[:0:-1])
+        with patch.dict("os.environ", LIMIT="1"):
+            self.assertEqual(self.read(), [records[-1]])
+
+    def test_single_writer(self):
+        folder = self.root / "monitor"
+        folder.mkdir()
+        with (folder / "writer.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with self.assertRaisesRegex(ValueError, "already running"):
+                operations.watch([], self.root, ROOT / "sites")
+
+    def test_invalid_settings(self):
+        for key in ("INTERVAL", "KEEP", "COUNT", "LIMIT"):
+            with patch.dict("os.environ", {key: "-1"}), self.assertRaises(ValueError):
+                if key == "LIMIT":
+                    self.read()
+                else:
+                    operations.watch([], self.root, ROOT / "sites")
+
+    def test_bad_catalog(self):
+        record = operations.sample([], self.root, self.root)
+        self.assertFalse(record["healthy"])
+        self.assertIn("error", record)
+
+    @patch("operations.running", side_effect=OSError("Docker unavailable"))
+    def test_docker_failure(self, running):
+        record = operations.sample([], self.root, ROOT / "sites")
+        self.assertFalse(record["healthy"])
+        self.assertIn("error", record["services"]["nginx"])
+
+    @patch("operations.subprocess.check_output", side_effect=OSError("stats unavailable"))
+    def test_stats_failure_preserves_health(self, stats):
+        report = {"nginx": {"healthy": True, "resources": None}}
+        operations.resources({"abc": "nginx"}, report)
+        self.assertTrue(report["nginx"]["healthy"])
+        self.assertIsNone(report["nginx"]["resources"])
 
 
 class Snapshots(unittest.TestCase):

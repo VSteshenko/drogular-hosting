@@ -411,6 +411,42 @@ at `/` (Website) or `/demo` (Mini Store). A null `https` means the probe did
 not run. Custom images and Nginx use Docker health only. The command does
 not start or restart services.
 
+#### Continuous monitoring
+
+Run the collector in the foreground. Stop it with Ctrl+C. Use a second
+terminal to read the last 20 samples, newest first.
+
+```sh
+make monitor-watch
+make monitor-history LIMIT=20
+```
+
+For a bounded run, use `make monitor-watch INTERVAL=10 COUNT=3`. The first
+sample starts immediately. The collector waits `INTERVAL` seconds after
+each completed sample (default 60, range 1–86400). `COUNT=0` runs until
+stopped. A positive count up to 1000000 ends after that many samples.
+
+Each output line is a JSON object with a UTC start timestamp, collection
+duration in milliseconds, overall health and per-service results. The
+collector reloads the catalog on each pass. It records failed checks and
+continues polling. A completed bounded run exits successfully even if a
+sample was unhealthy. Use `make monitor` for a one-time pass/fail check.
+
+For running containers, Docker stats supply CPU percentage (which can
+exceed 100 on multiple cores), memory usage as a percentage of the limit
+and the number of tasks (PIDs). Missing stats appear as `resources: null`
+and do not affect health. Restart counts reset on container replacement.
+
+History persists in `.multisite/monitor/history.sqlite3` across collector
+restarts. Only one collector can write per multi-site directory. Each
+successful write retains the newest `KEEP` samples (default 1440).
+Lowering `KEEP` discards older samples on the next write. Both `KEEP` and
+`LIMIT` accept 1–100000. The history command returns a JSON array and
+works without Docker. An empty history returns `[]`. Configuration
+snapshots exclude monitoring history.
+
+#### Configuration snapshots
+
 Create a local snapshot without starting Docker and check its integrity.
 
 ```sh

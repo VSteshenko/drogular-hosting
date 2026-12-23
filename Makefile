@@ -32,6 +32,8 @@ site_targets := site-list site-up site-down site-restart site-status site-logs
 .PHONY: website-image verify-website build-website help up down restart status logs validate test test-integration
 
 help:
+	@echo "  monitor-watch [INTERVAL=60] [COUNT=0] [KEEP=1440]  Record health and resource samples"
+	@echo "  monitor-history [LIMIT=20]  Show newest samples first"
 	@echo "  monitor  Report multi-site health as JSON"
 	@echo "  backup / backup-verify BACKUP=<file>  Save or check a configuration snapshot"
 	@echo "Usage: make <target> [ENV=local|staging|production]"
@@ -185,9 +187,9 @@ update-check:
 test-updates: update-check package-images
 	sh tests/registry.sh updates
 
-.PHONY: monitor backup backup-verify operations-check
-monitor:
-	@python3 -B scripts/operations.py monitor $(multi)
+.PHONY: monitor monitor-watch monitor-history backup backup-verify operations-check
+monitor monitor-watch monitor-history:
+	@python3 -B scripts/operations.py $@ $(multi)
 
 backup backup-verify:
 	@python3 -B scripts/operations.py $@
