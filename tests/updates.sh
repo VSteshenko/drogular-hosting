@@ -49,6 +49,38 @@ assert state["current"]["image"] == sys.argv[2]
 assert state["previous"]["image"] == sys.argv[3]
 assert state["previous"]["image_id"] == sys.argv[4]
 PY
+# Publish a candidate with valid metadata but no HTTP listener.
+bad="$address/vsteshenko/drogular-hosting/website:unhealthy"
+echo "ghcr.io/vsteshenko/drogular-hosting/website:unhealthy" >> "$work/tags"
+printf 'FROM %s\nCMD ["sleep", "300"]\n' "$base" | docker build -q -t "$bad" -
+docker image push "$bad" > "$work/push.log"
+digest=$(sed -n 's/.*digest: \(sha256:[0-9a-f]*\).*/\1/p' "$work/push.log")
+python3 - "$RELEASE" "$digest" <<'PY'
+import json, re, sys
+from pathlib import Path
+path = Path(sys.argv[1])
+release = json.loads(path.read_text())
+assert re.fullmatch("sha256:[0-9a-f]{64}", sys.argv[2])
+release["images"]["website"] = release["images"]["website"].split("@")[0] + "@" + sys.argv[2]
+release["version"] = "v0.0.1"
+path.write_text(json.dumps(release))
+PY
+accepted=$(docker inspect -f '{{.Image}}' "$(compose ps -q website)")
+cp "$MULTI_DIR/deployments/website.json" "$work/accepted"
+if site site-update SITE=website >"$work/failure.log" 2>&1; then
+    echo "Expected the unhealthy update to fail" >&2
+    exit 1
+fi
+cat "$work/failure.log"
+grep -Fq "previous image verified: $accepted" "$work/failure.log"
+cmp "$work/accepted" "$MULTI_DIR/deployments/website.json"
+grep -Fq "$digest" "$MULTI_DIR/deployments/website.failed.json"
+test "$(docker inspect -f '{{.Config.Image}}' "$(compose ps -q website)")" = "$pin"
+test "$(docker inspect -f '{{.Image}}' "$(compose ps -q website)")" = "$accepted"
+test "$(identity nginx)" = "$proxy"
+test "$(identity mini-store)" = "$other"
+test "$(identity preview)" = "$preview"
+echo "Unhealthy candidate rejected, previous image and deployment state restored"
 site site-down SITE=mini-store
 site site-update SITE=mini-store | grep 'stopped, skipping'
 test -z "$(compose ps --status running -q mini-store)"

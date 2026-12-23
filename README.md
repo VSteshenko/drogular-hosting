@@ -346,9 +346,31 @@ and ID under `.multisite/deployments/<site>.json`. A saved pin takes
 precedence over the target's default image and shell overrides for that
 site across restarts and configuration regeneration. Keep the previous
 image and deployment state. Recreating a container can briefly interrupt
-traffic and clears in-memory sessions. If startup fails, the saved pin is
-not advanced. Inspect `site-status` and `site-logs` before restarting the
-site. Automatic rollback is not included in this stage.
+traffic and clears in-memory sessions.
+
+#### Health checks and automatic rollback
+
+Before replacement, the updater checks that the current image is still
+available locally under the expected reference and ID. It verifies Docker
+health and an HTTPS 200 through the running Nginx instance using the local
+certificate. Website uses `/` and Mini Store uses `/demo`. A failed
+preflight leaves the running container untouched.
+
+After replacement, Compose waits up to 60 seconds for container health.
+The updater checks the image ID and HTTPS route again, allowing up to
+eight attempts for proxy DNS refresh. A failed startup or verification
+triggers a local restore of the original image with no registry pull.
+The restored container must pass the same checks. The command returns a
+failure status even after successful recovery so automation can report
+the rejected update.
+
+The last accepted pin remains in `.multisite/deployments/<site>.json`.
+The watcher skips the digest in `<site>.failed.json` until a different
+image is available or a manual `site-update` succeeds. If the command
+reports `ROLLBACK FAILED`, inspect `site-status` and `site-logs` and check
+the previous local image before restarting. Avoid pruning images during
+updates. This mechanism covers the update window only. It does not
+restore application data or monitor failures after the update completes.
 
 ### Local registry and update tests
 
@@ -372,6 +394,8 @@ with Linux host networking. It does not contact GHCR.
 `make test-updates` additionally starts three temporary sites, updates
 Website from a distinct local image, verifies pin persistence and confirms
 that Mini Store, Preview and Nginx retain their original containers.
+It then deploys a deliberately unhealthy Website image and checks the
+restored image ID, digest, HTTPS response and deployment record.
 
 ### Release verification
 

@@ -2,6 +2,8 @@
 
 ## Unreleased · 0.4
 
+- Verify Docker health and HTTPS before and after each site update. Restore
+  the previous local image on failure and skip rejected digests in the watcher.
 - Plan and apply per-site digest updates from a registry artifact. Add
   optional foreground polling, persistent pins and previous-image records.
 - Publish tested ARM64 Website and Mini Store images to GHCR on stable

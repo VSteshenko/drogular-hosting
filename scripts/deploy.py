@@ -79,7 +79,63 @@ def check_version(current, candidate):
     require(new != old or current == candidate, "Release metadata changed for the same version")
 
 
-def apply(name, catalog, output, compose, data, plan):
+def running(compose, name):
+    return command(*compose, "ps", "--status", "running", "-q", name)
+
+
+def check_https(compose, output, site):
+    address = command(*compose, "port", "nginx", "8443")
+    require(re.fullmatch(r"127\.0\.0\.1:[0-9]+", address), "Expected loopback HTTPS")
+    host = site["host"]
+    path = "/demo" if site["target"] == "mini-store" else "/"
+    # Allow Nginx's five-second DNS cache to expire after container replacement.
+    for attempt in range(8):
+        result = subprocess.run([
+            "curl", "--noproxy", "*", "--silent", "--show-error", "--max-time", "3",
+            "--cacert", str(output / "tls/cert.pem"), "--connect-to", f"{host}:443:{address}",
+            "-o", os.devnull, "-w", "%{http_code}", f"https://{host}{path}",
+        ], capture_output=True, text=True, timeout=5)
+        if result.returncode == 0 and result.stdout == "200":
+            return
+        if attempt < 7:
+            time.sleep(1)
+    raise ValueError(f"{host}{path}: HTTPS probe failed (HTTP {result.stdout}, curl {result.returncode})")
+
+
+def verify(compose, name, reference, image_id, output, site):
+    container = running(compose, name)
+    require(container, f"{name}: no running container")
+    info = inspect(container)
+    require(info["Image"] == image_id and info["Config"]["Image"] == reference,
+            f"{name}: unexpected running image")
+    require(info["State"]["Health"]["Status"] == "healthy", f"{name}: unhealthy container")
+    check_https(compose, output, site)
+    after = inspect(container)
+    require(after["State"]["Health"]["Status"] == "healthy" and
+            after["State"]["StartedAt"] == info["State"]["StartedAt"],
+            f"{name}: container changed during verification")
+
+
+def replace(compose, name, reference):
+    with tempfile.TemporaryDirectory() as folder:
+        overlay = Path(folder) / "update.json"
+        overlay.write_text(json.dumps({"services": {name: {"image": reference}}}))
+        subprocess.run([*compose, "-f", str(overlay), "up", "-d", "--no-deps", "--pull", "never",
+                        "--wait", "--wait-timeout", "60", name], check=True, timeout=120)
+
+
+def save(path, data):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2) + "\n")
+    tmp.replace(path)
+
+
+def require_local_image(reference, image_id):
+    actual = command("docker", "image", "inspect", "-f", "{{.Id}}", reference)
+    require(actual == image_id, f"Local image changed for {reference}, expected {image_id}")
+
+
+def apply(name, catalog, output, compose, data, plan, watch=False):
     target = catalog[name]["target"]
     candidate = {k: data[k] for k in ("version", "hosting", "website")}
     candidate["image"] = pin = data["images"][target]
@@ -87,10 +143,12 @@ def apply(name, catalog, output, compose, data, plan):
     current = state["current"] if state else None
     check_version(current, candidate)
 
-    def running(service):
-        return command(*compose, "ps", "--status", "running", "-q", service)
-
-    container = running(name)
+    path = output / "deployments" / (name + ".json")
+    failed = path.with_suffix(".failed.json")
+    if watch and failed.exists() and json.loads(failed.read_text())["image"] == pin:
+        print(f"{name}: skipping previously rejected digest {pin}", flush=True)
+        return
+    container = running(compose, name)
     if not container:
         print(f"{name}: stopped, skipping")
         return
@@ -100,7 +158,7 @@ def apply(name, catalog, output, compose, data, plan):
     if current == candidate and reference == pin:
         print("Already current")
         return
-    proxy = running("nginx")
+    proxy = running(compose, "nginx")
     require(proxy and inspect(proxy)["Config"]["Labels"].get(ROUTE_LABEL) == route_id(catalog),
             "Shared proxy is missing or out of date. Run make multi-up first.")
     if plan:
@@ -111,26 +169,45 @@ def apply(name, catalog, output, compose, data, plan):
     require(image["Os"] == "linux" and image["Architecture"] == "arm64", "Unexpected platform")
     require(image["Config"]["Labels"].get("org.opencontainers.image.revision") == data["website"],
             "Unexpected Website revision")
-    require(running(name) == container and running("nginx") == proxy, "Stack changed during download")
-    if reference != pin:
-        with tempfile.TemporaryDirectory() as folder:
-            overlay = Path(folder) / "update.json"
-            overlay.write_text(json.dumps({"services": {name: {"image": pin}}}))
-            subprocess.run([*compose, "-f", str(overlay), "up", "-d", "--no-deps", "--pull", "never",
-                            "--wait", "--wait-timeout", "60", name], check=True)
-    after = inspect(running(name))
-    require(after["Image"] == image["Id"] and after["Config"]["Image"] == pin and
-            after["State"]["Health"]["Status"] == "healthy", "Updated container verification failed")
+    require(running(compose, name) == container and running(compose, "nginx") == proxy,
+            "Stack changed during download")
+    old_id = before["Image"]
+    site = catalog[name]
+    require_local_image(reference, old_id)
+    verify(compose, name, reference, old_id, output, site)
     previous = state.get("previous") if state else None
     if reference != pin:
         previous = dict(current or {}) if current and current["image"] == reference else {}
-        previous.update(image=reference, image_id=before["Image"])
-    path = output / "deployments" / (name + ".json")
-    temp = path.with_suffix(".tmp")
-    temp.write_text(json.dumps({"target": target, "current": candidate, "previous": previous},
-                               indent=2) + "\n")
-    temp.replace(path)
-    render(catalog, output)
+        previous.update(image=reference, image_id=old_id)
+
+    # Keep the last accepted state until the new container passes both probes.
+    original = json.loads(path.read_text()) if path.exists() else None
+    try:
+        if reference != pin:
+            replace(compose, name, pin)
+        verify(compose, name, pin, image["Id"], output, site)
+        save(path, {"target": target, "current": candidate, "previous": previous})
+        render(catalog, output)
+    except (Exception, KeyboardInterrupt) as failure:
+        print(f"{name}: candidate failed: {failure}", file=sys.stderr)
+        try:
+            if reference != pin:
+                require_local_image(reference, old_id)
+                replace(compose, name, reference)
+                verify(compose, name, reference, old_id, output, site)
+        except Exception as rollback:
+            raise ValueError(f"{name}: ROLLBACK FAILED restoring {old_id}: {rollback}") from failure
+        finally:
+            if original is None:
+                path.unlink(missing_ok=True)
+            else:
+                save(path, original)
+            save(failed, candidate)
+            render(catalog, output)
+        if isinstance(failure, KeyboardInterrupt):
+            raise
+        raise ValueError(f"{name}: update rejected, previous image verified: {old_id}") from failure
+    failed.unlink(missing_ok=True)
     print(f"{name}: verified {data['version']}")
 
 
@@ -169,7 +246,7 @@ def reconcile(action, compose):
     directory.mkdir(exist_ok=True)
     with (directory / "update.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        apply(name, catalog, output, compose, data, False)
+        apply(name, catalog, output, compose, data, False, watch=action == "site-watch")
 
 
 def main(action, compose):
