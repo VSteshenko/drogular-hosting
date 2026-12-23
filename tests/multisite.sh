@@ -30,13 +30,15 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 site() {
-    make -s MULTI_DIR="$MULTI_DIR" multi_project="$project" \
+    # Nested Make can inherit -w from CI and mix directory banners into JSON.
+    make -s --no-print-directory MULTI_DIR="$MULTI_DIR" multi_project="$project" \
         multi_extra="-f tests/compose.https.yaml" "$@"
 }
 identity() {
     docker inspect --format '{{.Id}} {{.State.StartedAt}}' "$(compose ps -q "$1")"
 }
-site site-list | grep -q '^preview'
+site site-list >"$work/site-output"
+grep -q '^preview' "$work/site-output"
 for invalid in "" nginx unknown "website mini-store"; do
     if site site-down SITE="$invalid" >"$work/invalid" 2>&1; then
         echo "Unexpected acceptance of SITE=$invalid" >&2
@@ -52,7 +54,8 @@ site site-up SITE=mini-store
 site site-up SITE=preview
 test "$(identity nginx)" = "$proxy_id"
 test "$(identity website)" = "$website_id"
-site site-status SITE=mini-store | grep -q 'healthy'
+site site-status SITE=mini-store >"$work/site-output"
+grep -q 'healthy' "$work/site-output"
 site site-logs SITE=website >"$work/logs"
 # Regenerating files alone must not make a new route appear active.
 cp "$SITES_DIR/preview.json" "$work/original.json"
@@ -125,6 +128,7 @@ expect 200 "$store/__drogular/assets/ui.css"
 expect 403 -X POST -H "Origin: $website" "$store/demo/start"
 expect 302 -X POST -H "Origin: $store" "$store/demo/start"
 site monitor >"$work/health.json"
+site monitor-watch COUNT=1 >"$work/first.json"
 echo "Host routing and demo origin checks passed"
 # Terminate the test process from inside the container so Docker observes
 # an application exit rather than a manual stop of the service.
@@ -160,7 +164,18 @@ assert report["mini-store"]["status"] == "not-running"
 assert report["website"]["https"] and report["preview"]["healthy"]
 PYTHON
 test -z "$(compose ps --status running -q mini-store)"
-site site-status SITE=mini-store | grep -qi exited
+site monitor-watch COUNT=1 >"$work/second.json"
+site monitor-history LIMIT=2 >"$work/history.json"
+python3 - "$work/history.json" <<'PYTHON'
+import json, sys
+latest, first = json.load(open(sys.argv[1]))
+assert first["healthy"] and not latest["healthy"]
+assert first["services"]["website"]["resources"]["pids"] > 0
+assert latest["services"]["mini-store"]["status"] == "not-running"
+assert latest["services"]["website"]["https"]
+PYTHON
+site site-status SITE=mini-store >"$work/site-output"
+grep -qi exited "$work/site-output"
 site site-logs SITE=mini-store >"$work/store-logs"
 site site-restart SITE=website
 test "$(identity website)" != "$website_id"
