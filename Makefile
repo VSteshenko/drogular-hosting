@@ -35,6 +35,7 @@ help:
 	@echo "  monitor-watch [INTERVAL=60] [COUNT=0] [KEEP=1440]  Record health and resource samples"
 	@echo "  monitor-history [LIMIT=20]  Show newest samples first"
 	@echo "  monitor  Report multi-site health as JSON"
+	@echo "  restore-plan / restore BACKUP=<file> [CONFIRM=<plan token>]  Preview or restore configuration"
 	@echo "  backup-watch [INTERVAL=86400] [COUNT=0] [KEEP=7]  Schedule and rotate snapshots"
 	@echo "  backup / backup-verify BACKUP=<file>  Save or check a configuration snapshot"
 	@echo "Usage: make <target> [ENV=local|staging|production]"
@@ -195,5 +196,10 @@ monitor monitor-watch monitor-history:
 backup backup-watch backup-verify:
 	@python3 -B scripts/operations.py $@
 
+.PHONY: restore-plan restore
+restore-plan restore:
+	@python3 -B scripts/restore.py $@
+
 operations-check:
 	python3 -B tests/operations.py
+	python3 -B tests/restore.py

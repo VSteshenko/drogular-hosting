@@ -2,6 +2,8 @@
 
 ## Unreleased · 0.5
 
+- Preview and restore multi-site configuration snapshots with explicit
+  confirmation, saved originals and rollback on failure.
 - Schedule verified configuration snapshots with `make backup-watch`.
   Rotate automatic copies separately from manual backups.
 - Collect health, CPU, memory and PID samples with `make monitor-watch`.

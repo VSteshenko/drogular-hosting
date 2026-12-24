@@ -463,7 +463,6 @@ text. Copy them to protected storage outside this host. The embedded SHA-256
 checksum detects accidental changes and provides no proof of origin.
 Snapshots exclude TLS files, separate environment files, Docker images,
 application data and volumes. Keep the matching hosting checkout separately.
-Automated restoration is outside this stage.
 
 #### Scheduled snapshots and rotation
 
@@ -494,6 +493,46 @@ are excluded. Check disk space and review warnings for skipped files.
 If a deployment holds the lock or a capture fails, the scheduler reports
 the failure on stderr and retries at the next interval. A bounded run
 exits nonzero if any attempt failed, even after a later success.
+
+#### Restore a configuration snapshot
+
+Use a trusted manual or automatic snapshot outside the destination directories.
+Use a checkout with the same `website.lock` and matching Compose defaults.
+Stop update watchers and pause other configuration edits during recovery.
+For a running stack, use `make multi-down` before applying a plan that
+removes or renames services.
+
+```sh
+make restore-plan BACKUP=/path/to/snapshot.json
+```
+
+Review the JSON plan. It lists files to add, replace or remove in `sites/`
+and `.multisite/deployments/`. **Managed JSON files missing from the
+snapshot will be removed**, including newer sites and release pins.
+The plan omits environment values. Check the trusted source separately
+for image and environment changes. Copy the full `confirm` value to apply.
+
+```sh
+make restore BACKUP=/path/to/snapshot.json CONFIRM='paste-the-plan-token-here'
+```
+
+The token binds the proposed configuration to the current files and paths.
+Regenerate the plan if they change. Restore checks the checksum, catalog,
+deployment records and Website pins. Only default project directories
+are supported. The command takes the deployment lock and saves the original
+JSON files and change list under `backups/before-restore-*/`. Protect
+these directories like snapshots. They are excluded from automatic rotation.
+
+Writes replace individual files atomically. If a write or verification fails,
+restore attempts to roll back the file contents. A crash or power loss
+can interrupt the sequence. In that case inspect `changes.json`, recover
+originals from the saved directory and remove newly added files as needed.
+Restored files have private permissions.
+
+Restore leaves Docker, generated configuration, TLS keys and monitoring
+history untouched. Run `make multi-validate` to regenerate and check the
+configuration. When ready, run `make multi-up` and `make monitor` to
+apply and check the restored sites.
 
 ### Release verification
 
