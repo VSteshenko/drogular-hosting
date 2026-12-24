@@ -35,6 +35,7 @@ help:
 	@echo "  monitor-watch [INTERVAL=60] [COUNT=0] [KEEP=1440]  Record health and resource samples"
 	@echo "  monitor-history [LIMIT=20]  Show newest samples first"
 	@echo "  monitor  Report multi-site health as JSON"
+	@echo "  backup-watch [INTERVAL=86400] [COUNT=0] [KEEP=7]  Schedule and rotate snapshots"
 	@echo "  backup / backup-verify BACKUP=<file>  Save or check a configuration snapshot"
 	@echo "Usage: make <target> [ENV=local|staging|production]"
 	@echo "Selected: $(ENV) ($(env_file))"
@@ -187,11 +188,11 @@ update-check:
 test-updates: update-check package-images
 	sh tests/registry.sh updates
 
-.PHONY: monitor monitor-watch monitor-history backup backup-verify operations-check
+.PHONY: monitor monitor-watch monitor-history backup backup-watch backup-verify operations-check
 monitor monitor-watch monitor-history:
 	@python3 -B scripts/operations.py $@ $(multi)
 
-backup backup-verify:
+backup backup-watch backup-verify:
 	@python3 -B scripts/operations.py $@
 
 operations-check:

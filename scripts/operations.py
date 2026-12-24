@@ -138,7 +138,7 @@ def checksum(data):
     return hashlib.sha256(encoded).hexdigest()
 
 
-def backup(output, sites, destination):
+def backup(output, sites, destination, *, automatic=False):
     deployments = output / "deployments"
     deployments.mkdir(parents=True, exist_ok=True)
     with (deployments / "update.lock").open("a") as lock:
@@ -158,12 +158,17 @@ def backup(output, sites, destination):
         now = datetime.now(timezone.utc)
         data = {"format": 1, "created": now.isoformat(), "sites": catalog, "deployments": records,
                 "website_lock": (ROOT / "website.lock").read_text()}
+    if automatic:
+        data["automatic"] = True
     destination.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=destination, mode="w") as temp:
         json.dump({"data": data, "sha256": checksum(data)}, temp, indent=2)
         temp.flush()
         os.fsync(temp.fileno())
         path = destination / f"hosting-{now:%Y%m%dT%H%M%SZ}-{Path(temp.name).name}.json"
+        if automatic:
+            path = destination / f"hosting-auto-{now:%Y%m%dT%H%M%S%fZ}.json"
+        verify(Path(temp.name))
         os.link(temp.name, path)
     return path
 
@@ -173,6 +178,61 @@ def verify(path):
     data = snapshot["data"]
     if data["format"] != 1 or snapshot["sha256"] != checksum(data):
         raise ValueError("Invalid snapshot format or checksum")
+    return data
+
+
+def rotate(folder, current, keep):
+    # Always reserve a slot for this cycle, even after a clock adjustment.
+    previous = []
+    for path in folder.glob("hosting-auto-*.json"):
+        if path == current or path.is_symlink() or not path.is_file():
+            continue
+        try:
+            data = verify(path)
+            if data.get("automatic") is not True:
+                continue
+            created = datetime.fromisoformat(data["created"])
+            if created.tzinfo != timezone.utc or path.name != f"hosting-auto-{created:%Y%m%dT%H%M%S%fZ}.json":
+                continue
+        except (ValueError, KeyError, TypeError):
+            print(f"Keeping invalid snapshot: {path.name}", file=sys.stderr)
+            continue
+        previous.append((created, path))
+    removed = 0
+    for _, path in sorted(previous, reverse=True)[keep - 1:]:
+        path.unlink()
+        removed += 1
+    return removed
+
+
+def backup_watch(output, sites, destination):
+    interval = number("INTERVAL", 86400, 1, 604800)
+    count = number("COUNT", 0, 0, 1000000)
+    keep = number("KEEP", 7, 1, 10000)
+    folder = destination / "automatic"
+    if destination.is_symlink() or folder.is_symlink():
+        raise ValueError("Refusing symbolic link in backup destination")
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    failed = False
+    with (folder / "writer.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError("A backup scheduler is already running")
+        while True:
+            try:
+                path = backup(output, sites, folder, automatic=True)
+                verify(path)
+                removed = rotate(folder, path, keep)
+                print(json.dumps({"backup": str(path), "removed": removed}), flush=True)
+            except (OSError, ValueError, KeyError, TypeError) as error:
+                failed = True
+                print(f"Backup cycle failed: {error}", file=sys.stderr, flush=True)
+            if count:
+                count -= 1
+                if not count:
+                    return int(failed)
+            time.sleep(interval)
 
 
 def main(action, compose):
@@ -190,6 +250,8 @@ def main(action, compose):
         return watch(compose, output, sites)
     if action == "monitor":
         return monitor(compose, output, load(sites))
+    if action == "backup-watch":
+        return backup_watch(output, sites, ROOT / "backups")
     if action == "backup":
         print(backup(output, sites, ROOT / "backups"))
         return 0

@@ -463,7 +463,37 @@ text. Copy them to protected storage outside this host. The embedded SHA-256
 checksum detects accidental changes and provides no proof of origin.
 Snapshots exclude TLS files, separate environment files, Docker images,
 application data and volumes. Keep the matching hosting checkout separately.
-Scheduling, retention and automated restoration are outside this stage.
+Automated restoration is outside this stage.
+
+#### Scheduled snapshots and rotation
+
+Run `make backup-watch` in the foreground to capture a snapshot immediately
+and wait 86400 seconds after each attempt. Stop with Ctrl+C. The command
+needs no Docker daemon and does not install a system service. Only one
+scheduler may run in the same backup directory.
+
+```sh
+# Keep the latest 14 verified automatic snapshots, waiting six hours between runs.
+make backup-watch INTERVAL=21600 KEEP=14
+```
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `INTERVAL` | 86400 | Seconds between attempts, from 1 to 604800 |
+| `KEEP` | 7 | Number of verified automatic snapshots to retain, from 1 to 10000 |
+| `COUNT` | 0 | Run indefinitely or stop after 1 to 1000000 attempts |
+
+Automatic snapshots use the same verification command as manual ones.
+Each successful cycle prints a JSON line with the new file path and the
+number of files removed. Rotation runs only after the new file passes
+verification. It applies only to recognized automatic snapshots under
+`backups/automatic/`. Lowering `KEEP` can delete older copies on the next
+successful run. Manual snapshots, symbolic links and damaged snapshots
+are excluded. Check disk space and review warnings for skipped files.
+
+If a deployment holds the lock or a capture fails, the scheduler reports
+the failure on stderr and retries at the next interval. A bounded run
+exits nonzero if any attempt failed, even after a later success.
 
 ### Release verification
 

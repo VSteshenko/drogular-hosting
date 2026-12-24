@@ -2,9 +2,10 @@
 
 ## Unreleased · 0.5
 
+- Schedule verified configuration snapshots with `make backup-watch`.
+  Rotate automatic copies separately from manual backups.
 - Collect health, CPU, memory and PID samples with `make monitor-watch`.
   Read bounded local SQLite history with `make monitor-history`.
-
 - Report multi-site Docker health, restart counts and built-in HTTPS checks
   with `make monitor`.
 - Save local configuration snapshots with `make backup` and check their
@@ -14,7 +15,6 @@
 
 - Attach the source archive, checksum and verified ARM64 image references
   to each new stable GitHub Release after publication succeeds.
-
 - Verify Docker health and HTTPS before and after each site update. Restore
   the previous local image on failure and skip rejected digests in the watcher.
 - Plan and apply per-site digest updates from a registry artifact. Add

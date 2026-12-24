@@ -1,4 +1,4 @@
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import fcntl
 import io
 import json
@@ -91,6 +91,65 @@ class Snapshots(unittest.TestCase):
 
     def save(self):
         return backup(self.root, self.sites, self.root / "backups")
+
+    def schedule(self, count=1, keep=2):
+        with patch.dict("os.environ", COUNT=str(count), KEEP=str(keep), INTERVAL="1"), \
+                patch("operations.time.sleep"), redirect_stdout(io.StringIO()):
+            return operations.backup_watch(self.root, self.sites, self.root / "backups")
+
+    def test_rotation_across_runs(self):
+        manual = self.save()
+        folder = manual.parent / "automatic"
+        self.assertEqual(self.schedule(count=3), 0)
+        files = sorted(folder.glob("*.json"))
+        self.assertEqual(len(files), 2)
+        files[0].write_text("broken")
+        other = folder / "notes.json"
+        other.write_text("untouched")
+        link = folder / "hosting-auto-link.json"
+        link.symlink_to(manual)
+        with redirect_stderr(io.StringIO()) as errors:
+            self.assertEqual(self.schedule(keep=1), 0)
+        self.assertIn("Keeping invalid snapshot", errors.getvalue())
+        self.assertEqual(files[0].read_text(), "broken")
+        self.assertFalse(files[1].exists())
+        self.assertEqual(other.read_text(), "untouched")
+        self.assertTrue(link.is_symlink())
+        verify(manual)
+        remaining = set(folder.glob("*.json")) - {link, other, files[0]}
+        self.assertEqual(len(remaining), 1)
+        self.assertTrue(verify(remaining.pop())["automatic"])
+
+    def test_failed_cycle_retries_without_pruning(self):
+        self.assertEqual(self.schedule(count=2), 0)
+        folder = self.root / "backups/automatic"
+        before = set(folder.glob("*.json"))
+        with (self.records / "update.lock").open("a") as lock, redirect_stderr(io.StringIO()):
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertEqual(self.schedule(keep=1), 1)
+        self.assertEqual(set(folder.glob("*.json")), before)
+        with patch("operations.load", side_effect=[ValueError("bad catalog"), operations.load(self.sites)]), \
+                redirect_stderr(io.StringIO()):
+            self.assertEqual(self.schedule(count=2, keep=1), 1)
+        self.assertEqual(len(list(folder.glob("*.json"))), 1)
+
+    def test_verification_failure(self):
+        self.assertEqual(self.schedule(count=2), 0)
+        folder = self.root / "backups/automatic"
+        before = set(folder.glob("*.json"))
+        with patch("operations.verify", side_effect=ValueError("bad checksum")), redirect_stderr(io.StringIO()):
+            self.assertEqual(self.schedule(keep=1), 1)
+        self.assertEqual(set(folder.glob("*.json")), before)
+
+    def test_scheduler_lock_and_options(self):
+        with self.assertRaises(ValueError):
+            self.schedule(keep=0)
+        folder = self.root / "backups/automatic"
+        folder.mkdir(parents=True)
+        with (folder / "writer.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with self.assertRaisesRegex(ValueError, "already running"):
+                self.schedule()
 
     def test_round_trip(self):
         (self.root / "tls").mkdir()
