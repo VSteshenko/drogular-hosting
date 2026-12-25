@@ -92,6 +92,7 @@ jobs:
         timeout-minutes: 8
         run: |
           set -euo pipefail
+          trap 'echo "::error::systemd integration failed at line $LINENO ($BASH_COMMAND)"' ERR
           test "${{ runner.environment }}" = github-hosted
           export LAYOUT=server
           state=/var/lib/drogular-hosting
@@ -109,7 +110,9 @@ jobs:
             systemctl is-active "$unit"
           done
           test "$(systemctl is-enabled drogular-update.timer)" = disabled
-          sudo systemctl start drogular-backup.service drogular-tls.service
+          # Both jobs take the deployment lock. Test their normal, staggered schedule.
+          sudo systemctl start drogular-backup.service
+          sudo systemctl start drogular-tls.service
           snapshot=$(find "$state/backups/automatic" -name '*.json' -print -quit)
           make backup-verify BACKUP="$snapshot"
           monitor_pid() { systemctl show -p MainPID --value drogular-monitor.service; }
