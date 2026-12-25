@@ -18,9 +18,23 @@ compose := docker compose --env-file $(env_file) -p $(project) -f compose.yaml $
 
 https := docker compose -p drogular-hosting-https --env-file .env.production.example -f compose.yaml -f compose.production.yaml -f compose.https.yaml
 
+export LAYOUT ?= local
+export SERVER_ROOT ?= /
+multi_env := --env-file .env.production.example
+ifeq ($(LAYOUT),server)
+server_prefix := $(patsubst %/,%,$(SERVER_ROOT))
+override MULTI_DIR := $(server_prefix)/var/lib/drogular-hosting
+override SITES_DIR := $(server_prefix)/etc/drogular-hosting/sites
+export MULTI_DIR SITES_DIR
+multi_env += --env-file "$(server_prefix)/etc/drogular-hosting/hosting.env"
+multi_project := drogular-hosting-server
+else ifeq ($(LAYOUT),local)
 export MULTI_DIR := $(CURDIR)/.multisite
 multi_project := drogular-hosting-multi
-multi := docker compose -p $(multi_project) --env-file .env.production.example -f compose.multisite.yaml -f "$(MULTI_DIR)/compose.json" $(multi_extra)
+else
+$(error Expected LAYOUT=local or server)
+endif
+multi := docker compose -p $(multi_project) $(multi_env) -f compose.multisite.yaml -f "$(MULTI_DIR)/compose.json" $(multi_extra)
 
 update_targets := site-update-plan site-update site-watch
 .PHONY: $(update_targets) update-check test-updates
@@ -32,6 +46,8 @@ site_targets := site-list site-up site-down site-restart site-status site-logs
 .PHONY: website-image verify-website build-website help up down restart status logs validate test test-integration
 
 help:
+	@echo "  server-layout / server-init  Preview or create server paths under SERVER_ROOT (default /)"
+	@echo "  LAYOUT=server  Use initialized server paths for multi-site commands"
 	@echo "  server-check  Report Linux ARM64 server readiness as JSON"
 	@echo "  test-server  Run server readiness tests without a live Docker engine"
 	@echo "  monitor-watch [INTERVAL=60] [COUNT=0] [KEEP=1440]  Record health and resource samples"
@@ -131,8 +147,19 @@ verify-multisite: verify-website
 
 test-release: test-integration test-https test-multisite
 
+.PHONY: server-layout server-init layout-check multi-existing
+server-layout server-init:
+	@python3 -B scripts/layout.py $@
+
+ifeq ($(LAYOUT),server)
+layout-check:
+	@python3 -B scripts/layout.py check
+
+multi-config multi-existing $(site_targets) $(update_targets) monitor monitor-watch monitor-history backup backup-watch restore-plan restore: layout-check
+endif
+
 multi-config:
-	python3 scripts/sites.py
+	python3 -B scripts/sites.py
 
 multi-validate: multi-config
 	$(multi) config -q
@@ -143,18 +170,19 @@ multi-up: multi-validate
 	$(multi) up -d --wait --wait-timeout 60
 	$(multi) exec -T nginx nginx -s reload
 
-.multisite/compose.json:
-	python3 scripts/sites.py
+multi-existing:
+	@test -f "$(MULTI_DIR)/compose.json" || python3 -B scripts/sites.py
 
-multi-status: .multisite/compose.json
+multi-status: multi-existing
 	$(multi) ps --all
 
-multi-down: .multisite/compose.json
+multi-down: multi-existing
 	$(multi) down --remove-orphans
 
 test-multisite:
 	python3 -B tests/sites.py
 	sh tests/multisite.sh
+	sh tests/layout.sh
 
 $(site_targets):
 	@python3 -B scripts/site-control.py $@ $(multi)
@@ -172,6 +200,7 @@ server-check:
 
 test-server:
 	python3 -B tests/server.py
+	python3 -B tests/layout.py
 
 ci: test-server operations-check check-lock registry-check update-check
 	$(MAKE) build-multisite

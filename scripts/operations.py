@@ -13,6 +13,7 @@ import tempfile
 import time
 
 from deploy import check_https, inspect, running
+from layout import server_layout
 from sites import ROOT, load, unique
 
 
@@ -94,11 +95,11 @@ def sample(compose, output, sites):
     return record
 
 
-def watch(compose, output, sites):
+def watch(compose, output, sites, folder=None):
     interval = number("INTERVAL", 60, 1, 86400)
     count = number("COUNT", 0, 0, 1000000)
     keep = number("KEEP", 1440, 1, 100000)
-    folder = output / "monitor"
+    folder = folder or output / "monitor"
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (folder / "writer.lock").open("a") as lock:
         try:
@@ -121,9 +122,9 @@ def watch(compose, output, sites):
                 time.sleep(interval)
 
 
-def history(output):
+def history(output, folder=None):
     limit = number("LIMIT", 20, 1, 100000)
-    path = output / "monitor/history.sqlite3"
+    path = (folder or output / "monitor") / "history.sqlite3"
     if not path.exists():
         print("[]")
         return 0
@@ -244,16 +245,19 @@ def main(action, compose):
         return 0
     sites = Path(os.environ.get("SITES_DIR", ROOT / "sites"))
     output = Path(os.environ["MULTI_DIR"])
+    layout = server_layout()
+    backups = layout.state / "backups" if layout else ROOT / "backups"
+    monitoring = layout.state / "monitoring" if layout else None
     if action == "monitor-history":
-        return history(output)
+        return history(output, monitoring)
     if action == "monitor-watch":
-        return watch(compose, output, sites)
+        return watch(compose, output, sites, monitoring)
     if action == "monitor":
         return monitor(compose, output, load(sites))
     if action == "backup-watch":
-        return backup_watch(output, sites, ROOT / "backups")
+        return backup_watch(output, sites, backups)
     if action == "backup":
-        print(backup(output, sites, ROOT / "backups"))
+        print(backup(output, sites, backups))
         return 0
     raise ValueError("Unknown operation")
 

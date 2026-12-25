@@ -76,6 +76,68 @@ services. It leaves project files and containers unchanged. A passing
 result describes the host at the time of the check. It does not test
 registry credentials or install a release.
 
+### Persistent server directories
+
+The default `LAYOUT=local` keeps the existing macOS workflow. Single-site
+commands, `ENV=production` and local builds keep their original paths.
+Use `LAYOUT=server` on **each** multi-site command to select the server
+catalog, generated configuration, TLS, updates, monitoring and backups.
+A missing server layout stops the command before it can use local files.
+
+Preview and try the layout on macOS or Linux under a private staging root.
+The following commands need no Docker daemon and leave the checkout alone.
+
+```sh
+root=$(mktemp -d)
+make server-layout SERVER_ROOT="$root"
+make server-init SERVER_ROOT="$root"
+make site-list LAYOUT=server SERVER_ROOT="$root"
+make multi-config LAYOUT=server SERVER_ROOT="$root"
+snapshot=$(make -s backup LAYOUT=server SERVER_ROOT="$root")
+make restore-plan LAYOUT=server SERVER_ROOT="$root" BACKUP="$snapshot"
+```
+
+`server-layout` prints a JSON plan without writing files. `server-init`
+always targets the server tree. The default `SERVER_ROOT=/` selects the
+Linux paths below. Use an absolute, trusted prefix without `..` for staging.
+Keep using the same prefix for subsequent commands. Switching prefixes
+does not create another Compose project.
+
+| Purpose | Local default | Server default |
+| --- | --- | --- |
+| Release storage | Hosting checkout | `/opt/drogular-hosting/releases/` |
+| Site catalog | `sites/` | `/etc/drogular-hosting/sites/` |
+| Compose overrides | Shell environment | `/etc/drogular-hosting/hosting.env` and shell |
+| Generated Compose, hosts, Nginx and TLS | `.multisite/` | `/var/lib/drogular-hosting/` |
+| Pins and update lock | `.multisite/deployments/` | `/var/lib/drogular-hosting/deployments/` |
+| SQLite history and writer lock | `.multisite/monitor/` | `/var/lib/drogular-hosting/monitoring/` |
+| Snapshots and restore originals | `backups/` | `/var/lib/drogular-hosting/backups/` |
+
+On Linux, provision the three application directories under `/opt`,
+`/etc` and `/var/lib` for the intended operator with mode 0700. Run
+`make server-init` as that operator. The initializer creates missing
+directories, an empty private `hosting.env` and a validated copy of the
+checkout's site JSON files only when the server catalog directory is
+absent. Review the source catalog before first use. A rerun preserves
+existing files, including edits and deliberate site removals. It does
+not migrate local pins, TLS, databases or snapshots. The configuration
+and state roots stay private. Nginx needs read access to its specific
+mounts inside the state root.
+
+Compose reads `.env.production.example` followed by `hosting.env`.
+Exported shell values take precedence. Keep credentials out of both
+the catalog and generated files. The directories `/etc/drogular-hosting/secrets`
+and `/var/lib/drogular-hosting/volumes` are reserved for later work.
+Release installation and the `/opt/drogular-hosting/current` link are
+also pending. Commands still run from this checkout.
+
+With application images available, use `make multi-up LAYOUT=server`,
+`make monitor LAYOUT=server` and `make multi-down LAYOUT=server`.
+The server project is `drogular-hosting-server`. It shares loopback ports
+80 and 443 with the local project, so start only one stack at a time.
+Use `make server-check LAYOUT=server` to recognize this project's proxy.
+Examples below use the local paths unless indicated otherwise.
+
 ### Multiple sites on one Nginx instance
 
 The optional multi-site stack requires Python 3.9+ (standard library only),
@@ -560,8 +622,8 @@ make restore BACKUP=/path/to/snapshot.json CONFIRM='paste-the-plan-token-here'
 
 The token binds the proposed configuration to the current files and paths.
 Regenerate the plan if they change. Restore checks the checksum, catalog,
-deployment records and Website pins. Only default project directories
-are supported. The command takes the deployment lock and saves the original
+deployment records and Website pins. Restore accepts the standard directories of the selected
+layout. Custom local path overrides remain unsupported. The command takes the deployment lock and saves the original
 JSON files and change list under `backups/before-restore-*/`. Protect
 these directories like snapshots. They are excluded from automatic rotation.
 
@@ -601,8 +663,10 @@ the staging stack. Use `ENV=production` for the production stack.
 
 | Command | Action |
 | --- | --- |
+| `make server-layout` | Preview persistent server paths as JSON. |
+| `make server-init` | Initialize missing server paths and seed a new catalog. |
 | `make server-check` | Check Linux ARM64 server readiness and print JSON. |
-| `make test-server` | Run isolated server readiness tests. |
+| `make test-server` | Run isolated readiness and directory layout tests. |
 | `make up` | Start the stack and wait up to 45 seconds for health. |
 | `make down` | Remove the selected stack and its network. |
 | `make restart` | Validate the configuration, then recreate containers to apply changes. |

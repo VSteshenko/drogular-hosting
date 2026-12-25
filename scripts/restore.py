@@ -7,6 +7,7 @@ import re
 import sys
 import tempfile
 
+from layout import server_layout
 from deploy import REPO, version
 from operations import checksum, verify
 from registry import DIGEST, SHA, require
@@ -147,9 +148,10 @@ def apply(files, before, folders, changes, backups):
         raise
 
 
-def restore(root, source, confirm=None):
-    output = root / ".multisite"
-    folders = {"sites": root / "sites", "deployments": output / "deployments"}
+def restore(root, source, confirm=None, layout=None):
+    output = layout.state if layout else root / ".multisite"
+    backups = layout.state / "backups" if layout else root / "backups"
+    folders = {"sites": layout.sites if layout else root / "sites", "deployments": output / "deployments"}
     require(not output.is_symlink(), "Unsafe multi-site directory")
     require(source.resolve().parent not in {folder.resolve() for folder in folders.values()},
             "Keep the snapshot outside the restore destinations")
@@ -166,17 +168,19 @@ def restore(root, source, confirm=None):
         require(not lockfile.is_symlink(), "Unsafe deployment lock")
         with lockfile.open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            apply(files, before, folders, result["changes"], root / "backups")
+            apply(files, before, folders, result["changes"], backups)
     return {"restored": len(result["changes"])}
 
 
 if __name__ == "__main__":
     try:
         require(os.getenv("BACKUP"), "Set BACKUP to a trusted snapshot file")
-        require(Path(os.getenv("SITES_DIR", ROOT / "sites")).absolute() == ROOT / "sites"
-                and Path(os.environ["MULTI_DIR"]).absolute() == ROOT / ".multisite",
-                "Restore supports only the default project directories")
+        layout = server_layout()
+        if not layout:
+            require(Path(os.getenv("SITES_DIR", ROOT / "sites")).absolute() == ROOT / "sites"
+                    and Path(os.environ["MULTI_DIR"]).absolute() == ROOT / ".multisite",
+                    "Restore supports only the default project directories")
         confirm = None if sys.argv[1] == "restore-plan" else os.getenv("CONFIRM", "")
-        print(json.dumps(restore(ROOT, Path(os.environ["BACKUP"]), confirm), indent=2))
+        print(json.dumps(restore(ROOT, Path(os.environ["BACKUP"]), confirm, layout), indent=2))
     except (OSError, ValueError, TypeError, KeyError, RuntimeError) as error:
         sys.exit(str(error))

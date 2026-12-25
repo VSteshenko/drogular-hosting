@@ -2,6 +2,12 @@
 
 ## Unreleased · 0.6
 
+- Preview and initialize persistent server directories with
+  `make server-layout` and `make server-init`. Select `LAYOUT=server`
+  for multi-site commands, backups and recovery. Local paths remain
+  the default.
+- Test server initialization, restore isolation and persistence of TLS
+  certificates and monitoring history across stack recreation.
 - Inspect Linux ARM64 host readiness with `make server-check`. Report
   Docker and Compose compatibility, system tools, capacity and loopback
   port conflicts as JSON. Recognize an existing multi-site proxy.

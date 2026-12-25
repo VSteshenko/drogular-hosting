@@ -12,7 +12,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 PORTS = {80: 8081, 443: 8443}
-PROJECT = "drogular-hosting-multi"
+PROJECT = "drogular-hosting-server" if os.getenv("LAYOUT") == "server" else "drogular-hosting-multi"
 COMPOSE = ("docker", "compose", "--env-file", ".env.production.example",
            "-p", PROJECT, "-f", "compose.multisite.yaml")
 PUBLISH = ('{{.Label "com.docker.compose.project"}}|'
