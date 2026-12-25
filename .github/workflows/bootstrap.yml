@@ -21,6 +21,14 @@ jobs:
         with:
           persist-credentials: false
       - name: Check host readiness on Linux ARM64
-        run: make server-check LAYOUT=server
+        run: |
+          set -euo pipefail
+          # Like Hosting CI, allow a freshly started runner to finish booting.
+          state=$(timeout 60 systemctl is-system-running --wait || true)
+          echo "Runner systemd state: $state"
+          if ! make server-check LAYOUT=server | tee "$RUNNER_TEMP/readiness.json"; then
+            jq -r '.checks | to_entries[] | select(.value.status == "fail") | "::error::Failed readiness check: " + .key + " " + (.value.value | tostring)' "$RUNNER_TEMP/readiness.json"
+            exit 1
+          fi
       - name: Install v0.5.0 twice and verify HTTPS, container IDs, TLS and pins
         run: make test-bootstrap
