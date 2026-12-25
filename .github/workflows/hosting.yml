@@ -87,6 +87,57 @@ jobs:
         run: make pin-website
       - name: Build and test both applications
         run: make ci
+      - name: Verify systemd startup, monitor recovery and Docker restart on ARM64
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          test "${{ runner.environment }}" = github-hosted
+          export LAYOUT=server
+          state=/var/lib/drogular-hosting
+          for path in /opt/drogular-hosting /etc/drogular-hosting "$state"; do
+            test ! -e "$path"
+            sudo install -d -m 700 -o "$(id -un)" -g "$(id -gn)" "$path"
+          done
+          make server-init
+          trap 'sudo make server-services-uninstall; make multi-down' EXIT
+          make multi-up
+          sudo make server-services-install
+          make server-services-status
+          for unit in drogular-monitor.service drogular-backup.timer drogular-tls.timer; do
+            systemctl is-enabled "$unit"
+            systemctl is-active "$unit"
+          done
+          test "$(systemctl is-enabled drogular-update.timer)" = disabled
+          sudo systemctl start drogular-backup.service drogular-tls.service
+          snapshot=$(find "$state/backups/automatic" -name '*.json' -print -quit)
+          make backup-verify BACKUP="$snapshot"
+          monitor_pid() { systemctl show -p MainPID --value drogular-monitor.service; }
+          previous=$(monitor_pid)
+          test "$previous" -gt 0
+          sudo systemctl kill --kill-whom=main -s KILL drogular-monitor.service
+          for attempt in {1..30}; do
+            echo "Waiting for monitor recovery ($attempt)"
+            current=$(monitor_pid)
+            if [[ "$current" -gt 0 && "$current" != "$previous" ]]; then break; fi
+            sleep 2
+          done
+          test "$current" -gt 0
+          test "$current" != "$previous"
+          make site-down SITE=mini-store
+          sudo systemctl restart docker
+          for attempt in {1..30}; do
+            echo "Waiting for Website recovery ($attempt)"
+            if curl -fsS --noproxy '*' --cacert "$state/tls/cert.pem" --max-time 3 \
+                --resolve website.localhost:443:127.0.0.1 https://website.localhost/ -o /dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS --noproxy '*' --cacert "$state/tls/cert.pem" --max-time 3 \
+            --resolve website.localhost:443:127.0.0.1 https://website.localhost/ -o /dev/null
+          test "$(docker inspect -f '{{.State.Running}}' drogular-hosting-server-mini-store-1)" = false
+          make site-up SITE=mini-store
+          make monitor
+          test -s "$state/monitoring/history.sqlite3"
       - name: Package tested images
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         run: make package-images

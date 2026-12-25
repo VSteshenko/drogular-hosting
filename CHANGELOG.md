@@ -2,6 +2,11 @@
 
 ## Unreleased · 0.6
 
+- Preview, install, inspect and remove systemd units with the
+  `server-services-*` commands. Start monitoring on boot, schedule
+  verified backups and opt in to updates with `UPDATE_SITES`.
+- Renew local TLS certificates on a timer. Verify the served certificate
+  and running sites after reloading Nginx. Attempt rollback on failure.
 - Preview and install a pinned GitHub release with `make server-plan` and
   `make server-up`. Activate the release after Docker and HTTPS checks.
   Inspect the installed version and running services with `make server-status`.

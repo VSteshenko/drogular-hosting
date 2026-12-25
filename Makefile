@@ -54,6 +54,9 @@ site_targets := site-list site-up site-down site-restart site-status site-logs
 .PHONY: website-image verify-website build-website help up down restart status logs validate test test-integration
 
 help:
+	@echo "  server-services-plan / server-services-install  Preview or install systemd units"
+	@echo "  server-services-status / server-services-uninstall  Inspect or remove managed units"
+	@echo "  test-services  Test unit management and scheduled maintenance"
 	@echo "  server-plan / server-up VERSION=vX.Y.Z  Preview or install a verified server release"
 	@echo "  server-status  Check the installed server release and live services"
 	@echo "  server-layout / server-init  Preview or create server paths under SERVER_ROOT (default /)"
@@ -204,6 +207,17 @@ check-lock:
 pin-website:
 	@python3 scripts/website_lock.py --set "$$REVISION"
 
+service_targets := server-services-plan server-services-install server-services-status server-services-uninstall
+.PHONY: $(service_targets) server-tls server-update test-services
+$(service_targets):
+	@python3 -B scripts/services.py $@
+
+server-tls server-update:
+	@python3 -B scripts/maintenance.py $@ $(multi)
+
+test-services:
+	python3 -B tests/services.py
+
 .PHONY: server-plan server-up server-status test-bootstrap
 server-plan server-up server-status:
 	@LAYOUT=server python3 -B scripts/bootstrap.py $@
@@ -220,7 +234,7 @@ test-server:
 	python3 -B tests/layout.py
 	python3 -B tests/bootstrap.py
 
-ci: test-server operations-check check-lock registry-check update-check
+ci: test-server test-services operations-check check-lock registry-check update-check
 	$(MAKE) build-multisite
 	$(MAKE) test-release
 

@@ -22,7 +22,7 @@ esac
 chmod 755 "$dir"
 cd "$dir"
 if [ -s key.pem ] && [ -s cert.pem ] &&
-   openssl x509 -in cert.pem -checkend 86400 -noout >/dev/null &&
+   openssl x509 -in cert.pem -checkend "${2:-86400}" -noout >/dev/null &&
    [ "$(openssl x509 -in cert.pem -noout -ext subjectAltName | tail -1 | tr -d ' ')" = "$san" ]; then
     exit 0
 fi

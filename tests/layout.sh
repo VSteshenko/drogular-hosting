@@ -27,6 +27,20 @@ sample, history = (json.loads(Path(path).read_text()) for path in sys.argv[1:])
 assert sample["healthy"] and history == [sample]
 PY
 test -s "$state/monitoring/history.sqlite3"
+cp "$state/tls/cert.pem" "$work/valid.pem"
+server_make server-tls
+cmp "$work/valid.pem" "$state/tls/cert.pem"
+# Put a short-lived pair on disk. Nginx still has the old pair in memory.
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+    -days 1 -subj "/CN=store.localhost" -addext "subjectAltName=DNS:store.localhost,DNS:website.localhost" \
+    -keyout "$state/tls/key.pem" -out "$state/tls/cert.pem"
+server_make server-tls
+openssl x509 -in "$state/tls/cert.pem" -checkend 604800 -noout
+if cmp -s "$work/valid.pem" "$state/tls/cert.pem"; then
+    echo "Expected a new certificate" >&2
+    exit 1
+fi
+server_make monitor
 cp "$state/tls/cert.pem" "$work/original.pem"
 server_make multi-down
 server_make server-init >/dev/null

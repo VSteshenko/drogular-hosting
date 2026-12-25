@@ -212,6 +212,107 @@ main that change the installer, its live test or the workflow itself.
 It can also be started manually. Keep the test release compatible with
 the checkout's Website lock.
 
+### Systemd and unattended operation
+
+On a Linux host with the system Docker daemon, finish the server installation
+first. Keep this trusted tooling checkout at a stable absolute path, readable
+by the server operator. Units use its Makefile even when the installed release
+predates service management. The operator must own the server configuration
+and state, have access to Docker and be able to run the server commands
+without an interactive shell. Use a standard system installation of GNU Make
+at `/usr/bin/make`. Stop any foreground collectors and backup watchers before
+enabling their system services.
+
+Run the preview and status as the operator. Run installation and removal
+from the same trusted checkout with administrator privileges. By default
+the service account comes from the owner of the state directory. Set
+`SERVICE_USER` explicitly when previewing for another account.
+
+```sh
+make server-services-plan
+sudo make server-services-install
+make server-services-status
+systemctl list-timers 'drogular-*'
+journalctl -u drogular-monitor.service -n 30
+```
+
+The plan shows unit contents, changed filenames, schedules and the units
+to enable. Installation verifies all seven files with `systemd-analyze`,
+writes the managed files to `/etc/systemd/system`, reloads systemd and
+enables the monitor and selected timers immediately. Each process runs
+as the non-root operator with a private umask. Reinstall after moving
+the checkout. Unchanged active services keep running. Check the JSON
+status for `ActiveState`, `UnitFileState` and the most recent result.
+A successful one-shot service normally shows as inactive between runs.
+
+| Unit | Default schedule in server local time | Behavior |
+| --- | --- | --- |
+| `drogular-monitor.service` | At boot, every 60 seconds | Starts after Docker, restarts after 15 seconds on exit and uses the SQLite writer lock. |
+| `drogular-backup.timer` | Daily at 02:00 | Runs one verified `backup-watch COUNT=1 KEEP=7` cycle. Manual backups are preserved. |
+| `drogular-tls.timer` | Daily at 03:00 and 15:00 | Renews local certificates with seven days or less remaining or changed hostnames. |
+| `drogular-update.timer` | Disabled by default, at minutes 05, 20, 35 and 50 when enabled | Checks selected running sites using existing update and rollback checks. |
+
+Each timer runs its matching `.service`. Persistent timers can catch up
+after downtime. Docker's `unless-stopped` policy owns container restarts.
+The units never run `multi-up` at boot. An intentionally stopped site stays
+stopped. An absent stack after `multi-down` requires `make multi-up LAYOUT=server`.
+The monitor requests Docker on boot and records failed samples during outages.
+
+TLS renewal takes the deployment lock, checks the active proxy's routes
+and stages a replacement before changing the mounted files. It runs
+`nginx -t`, reloads Nginx, checks the served certificate and probes HTTPS
+for running bundled sites. Failure triggers an attempt to restore the
+previous pair and reload it. A stopped proxy is left alone. Backup and
+renewal report lock contention and can run again at the next timer tick.
+To run either job immediately, use `sudo systemctl start drogular-backup.service`
+or `sudo systemctl start drogular-tls.service`.
+
+#### Opt in to automatic application updates
+
+Configure noninteractive GitHub CLI discovery and GHCR pull access for the
+service account first. See [per-site updates](#per-site-updates). Supply
+the complete comma-separated list on each installation. The update service
+runs one watcher iteration per selected site, skips previously rejected
+digests and stops on the first error. A later timer tick retries.
+
+```sh
+make server-services-plan UPDATE_SITES=website,mini-store
+sudo make server-services-install UPDATE_SITES=website,mini-store
+```
+
+Reinstall without `UPDATE_SITES` to disable future automatic updates. To
+stop the monitor and timers and remove their managed files, run
+
+```sh
+sudo make server-services-uninstall
+```
+
+Removal leaves Docker, sites, TLS, backups and history in place. If a
+one-shot job is running, retry once it finishes. Management refuses
+symlinks, foreign files and edited unit contents. Review any conflicts
+before retrying a failed operation. Changes across the unit set and
+systemd manager are not atomic.
+
+#### Preview and test without a system manager
+
+On macOS use `make server-services-plan` or stage the files in a private
+directory. A non-root `SERVER_ROOT` only stages production unit files.
+They target `/` when deployed. Staging never calls systemctl and status
+reports file presence only.
+
+```sh
+root=$(mktemp -d)
+make server-init SERVER_ROOT="$root"
+make server-services-install SERVER_ROOT="$root"
+make server-services-status SERVER_ROOT="$root"
+make server-services-uninstall SERVER_ROOT="$root"
+make test-services
+```
+
+`make ci` includes the service tests. Linux hosts with systemd tools also
+validate the generated units with the systemd parser. The Docker layout
+test exercises renewal and live HTTPS with an expiring test certificate.
+
 ### Multiple sites on one Nginx instance
 
 The optional multi-site stack requires Python 3.9+ (standard library only),
@@ -740,6 +841,11 @@ the staging stack. Use `ENV=production` for the production stack.
 | `make server-layout` | Preview persistent server paths as JSON. |
 | `make server-init` | Initialize missing server paths and seed a new catalog. |
 | `make server-check` | Check Linux ARM64 server readiness and print JSON. |
+| `make server-services-plan` | Preview managed systemd units and schedules. |
+| `make server-services-install` | Install the monitor and maintenance timers. |
+| `make server-services-status` | Report managed unit states as JSON. |
+| `make server-services-uninstall` | Stop and remove managed units. |
+| `make test-services` | Test unit management and scheduled jobs. |
 | `make server-plan VERSION=v0.5.0` | Preview a verified release installation. |
 | `make server-up VERSION=v0.5.0` | Bootstrap the server or verify the same installation. |
 | `make server-status` | Report the active hosting release and service health. |
