@@ -45,21 +45,20 @@ class ServerLayout:
                 if path.stat().st_mode & 0o077:
                     raise ValueError(f"Expected owner-only access to {path}")
 
-    def initialize(self):
+    def initialize(self, source=ROOT):
         self.validate(initializing=True)
         seed = not self.sites.exists()
         for path in self.dirs:
             if path != self.sites:
                 path.mkdir(mode=0o700, parents=True, exist_ok=True)
         if not self.env.exists():
-            with self.env.open("x"):
-                pass
+            self.env.touch(mode=0o600, exist_ok=False)
         if seed:
             # Publish the entire catalog together so a failed copy can be retried.
             with tempfile.TemporaryDirectory(dir=self.config) as staging:
                 catalog = Path(staging) / "sites"
                 catalog.mkdir(mode=0o700)
-                for src in sorted((ROOT / "sites").glob("*.json")):
+                for src in sorted((source / "sites").glob("*.json")):
                     if src.is_symlink():
                         raise ValueError(f"Unexpected symlink: {src}")
                     (catalog / src.name).write_bytes(src.read_bytes())

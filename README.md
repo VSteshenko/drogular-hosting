@@ -128,8 +128,9 @@ Compose reads `.env.production.example` followed by `hosting.env`.
 Exported shell values take precedence. Keep credentials out of both
 the catalog and generated files. The directories `/etc/drogular-hosting/secrets`
 and `/var/lib/drogular-hosting/volumes` are reserved for later work.
-Release installation and the `/opt/drogular-hosting/current` link are
-also pending. Commands still run from this checkout.
+After bootstrap, server-mode Compose commands use the files under
+`/opt/drogular-hosting/current`. Run Make from the tooling checkout.
+Older releases such as v0.5.0 do not include the bootstrap commands.
 
 With application images available, use `make multi-up LAYOUT=server`,
 `make monitor LAYOUT=server` and `make multi-down LAYOUT=server`.
@@ -137,6 +138,79 @@ The server project is `drogular-hosting-server`. It shares loopback ports
 80 and 443 with the local project, so start only one stack at a time.
 Use `make server-check LAYOUT=server` to recognize this project's proxy.
 Examples below use the local paths unless indicated otherwise.
+
+### First installation from GitHub Releases
+
+Use the current tooling checkout with a matching `website.lock`, GNU
+Make, Python 3.9+, curl, OpenSSL and a local Linux ARM64 Docker Engine
+with Compose. Run on a trusted Linux systemd host as the operator who
+owns the private directories described above. Keep ports 80 and 443
+free. The server commands select the server layout automatically. Set
+the same absolute `SERVER_ROOT` on all commands if staging outside `/`.
+
+```sh
+make server-plan VERSION=v0.5.0
+make server-up VERSION=v0.5.0
+make server-status
+```
+
+1. **Plan.** Download the three release assets into temporary storage.
+   Verify the archive SHA-256, Git archive commit, stable version,
+   Website lock, platform and both pinned GHCR repositories. Check host
+   readiness, the site catalog, deployment pins and existing containers.
+   Inspect the JSON `ready`, `blockers`, `sites` and `release.images`.
+   Planning leaves the server tree and Docker state untouched. It does
+   not test GHCR pull permissions. Invalid inputs fail on stderr.
+2. **Install.** Repeat the checks, pull both images by digest and verify
+   their architecture and Website revision. Initialize missing paths and
+   seed an absent catalog from the archive. Keep existing site definitions.
+   Bootstrap accepts Website and Mini Store targets. Conflicting pins,
+   rejected digests, a pre-existing Compose project or another installed
+   version block the first installation. No application build is needed.
+3. **Activate.** Under the deployment lock, install the source tree into
+   `/opt/drogular-hosting/releases/v0.5.0`, write missing site pins and
+   generate routes and TLS. Validate Compose and Nginx, start the services
+   and check health, running image references and HTTPS. Success records
+   the release in `/var/lib/drogular-hosting/bootstrap.json` and creates
+   the relative `current` symlink. An identical rerun verifies the running
+   stack without replacing containers, pins or certificates.
+4. **Inspect.** `server-status` uses installed metadata and local Docker
+   without downloading a release. JSON includes `installed`, `healthy`,
+   the project, version, commit and per-service health. Running healthy
+   services include container IDs and image references. An absent or
+   unhealthy installation returns a nonzero exit code.
+
+For trusted local assets, pass `RELEASE_DIR=/absolute/path` to both plan
+and up. That directory must contain `release.json`,
+`drogular-hosting-v0.5.0.tar.gz` and `drogular-hosting-v0.5.0.tar.gz.sha256`
+for this example. The checksum detects corruption. It cannot authenticate
+the publisher. Only install releases from trusted sources. Docker still
+needs registry access. Authenticate to GHCR if the packages require it.
+
+**Recovery.** Pause other deployment and configuration changes while
+bootstrapping. Failed pulls leave the previous configuration untouched.
+On a failed first start the installer attempts to remove its new Compose
+stack and restore generated files and pins. Initialized directories, the
+seed catalog and cached images may remain. If interrupted or cleanup
+fails, inspect `docker compose -p drogular-hosting-server ps -a`, the
+release directory and state files before retrying. Back up the state,
+resolve the failure and move incomplete files aside only after checking
+ownership and stopping that project. The installer refuses to overwrite
+an incomplete release. For an intentionally stopped installed stack, use
+`make multi-up LAYOUT=server`. Use the per-site commands for later image
+updates. This stage does not switch between installed hosting versions.
+
+**Live test.** Run `make test-bootstrap` on Linux ARM64 or Apple Silicon
+with an ARM64 Docker engine. It fetches v0.5.0, verifies two invocations
+of `server-up` and compares status, container IDs, TLS and pins. It uses
+a disposable root, a distinct project and random IPv4 loopback ports,
+then tears them down. Its `BOOTSTRAP_TEST=1` mode skips host OS, systemd
+and fixed-port checks only. The standard `make ci` runs offline bootstrap
+tests so registry outages do not block unrelated changes. The separate
+Server Bootstrap workflow runs the live test on Linux ARM64 for pushes to
+main that change the installer, its live test or the workflow itself.
+It can also be started manually. Keep the test release compatible with
+the checkout's Website lock.
 
 ### Multiple sites on one Nginx instance
 
@@ -666,7 +740,11 @@ the staging stack. Use `ENV=production` for the production stack.
 | `make server-layout` | Preview persistent server paths as JSON. |
 | `make server-init` | Initialize missing server paths and seed a new catalog. |
 | `make server-check` | Check Linux ARM64 server readiness and print JSON. |
-| `make test-server` | Run isolated readiness and directory layout tests. |
+| `make server-plan VERSION=v0.5.0` | Preview a verified release installation. |
+| `make server-up VERSION=v0.5.0` | Bootstrap the server or verify the same installation. |
+| `make server-status` | Report the active hosting release and service health. |
+| `make test-server` | Run isolated readiness, layout and bootstrap tests. |
+| `make test-bootstrap` | Exercise the published v0.5.0 release with Docker. |
 | `make up` | Start the stack and wait up to 45 seconds for health. |
 | `make down` | Remove the selected stack and its network. |
 | `make restart` | Validate the configuration, then recreate containers to apply changes. |

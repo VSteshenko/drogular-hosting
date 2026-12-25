@@ -2,6 +2,13 @@
 
 ## Unreleased · 0.6
 
+- Preview and install a pinned GitHub release with `make server-plan` and
+  `make server-up`. Activate the release after Docker and HTTPS checks.
+  Inspect the installed version and running services with `make server-status`.
+- Test first installation and repeatability with the published v0.5.0
+  release using `make test-bootstrap` on temporary loopback ports.
+- Create a private server environment file independently of the caller's
+  default file permissions.
 - Preview and initialize persistent server directories with
   `make server-layout` and `make server-init`. Select `LAYOUT=server`
   for multi-site commands, backups and recovery. Local paths remain

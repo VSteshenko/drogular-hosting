@@ -20,12 +20,20 @@ https := docker compose -p drogular-hosting-https --env-file .env.production.exa
 
 export LAYOUT ?= local
 export SERVER_ROOT ?= /
+multi_base := compose.multisite.yaml
 multi_env := --env-file .env.production.example
 ifeq ($(LAYOUT),server)
 server_prefix := $(patsubst %/,%,$(SERVER_ROOT))
 override MULTI_DIR := $(server_prefix)/var/lib/drogular-hosting
 override SITES_DIR := $(server_prefix)/etc/drogular-hosting/sites
 export MULTI_DIR SITES_DIR
+empty :=
+space := $(empty) $(empty)
+active_release := $(server_prefix)/opt/drogular-hosting/current
+ifneq ($(wildcard $(subst $(space),\$(space),$(active_release))/compose.multisite.yaml),)
+multi_base := "$(active_release)/compose.multisite.yaml"
+multi_env := --env-file "$(active_release)/.env.production.example"
+endif
 multi_env += --env-file "$(server_prefix)/etc/drogular-hosting/hosting.env"
 multi_project := drogular-hosting-server
 else ifeq ($(LAYOUT),local)
@@ -34,7 +42,7 @@ multi_project := drogular-hosting-multi
 else
 $(error Expected LAYOUT=local or server)
 endif
-multi := docker compose -p $(multi_project) $(multi_env) -f compose.multisite.yaml -f "$(MULTI_DIR)/compose.json" $(multi_extra)
+multi := docker compose -p $(multi_project) $(multi_env) -f $(multi_base) -f "$(MULTI_DIR)/compose.json" $(multi_extra)
 
 update_targets := site-update-plan site-update site-watch
 .PHONY: $(update_targets) update-check test-updates
@@ -46,6 +54,8 @@ site_targets := site-list site-up site-down site-restart site-status site-logs
 .PHONY: website-image verify-website build-website help up down restart status logs validate test test-integration
 
 help:
+	@echo "  server-plan / server-up VERSION=vX.Y.Z  Preview or install a verified server release"
+	@echo "  server-status  Check the installed server release and live services"
 	@echo "  server-layout / server-init  Preview or create server paths under SERVER_ROOT (default /)"
 	@echo "  LAYOUT=server  Use initialized server paths for multi-site commands"
 	@echo "  server-check  Report Linux ARM64 server readiness as JSON"
@@ -194,6 +204,13 @@ check-lock:
 pin-website:
 	@python3 scripts/website_lock.py --set "$$REVISION"
 
+.PHONY: server-plan server-up server-status test-bootstrap
+server-plan server-up server-status:
+	@LAYOUT=server python3 -B scripts/bootstrap.py $@
+
+test-bootstrap:
+	sh tests/bootstrap.sh
+
 .PHONY: server-check test-server
 server-check:
 	@python3 -B scripts/server.py
@@ -201,6 +218,7 @@ server-check:
 test-server:
 	python3 -B tests/server.py
 	python3 -B tests/layout.py
+	python3 -B tests/bootstrap.py
 
 ci: test-server operations-check check-lock registry-check update-check
 	$(MAKE) build-multisite
