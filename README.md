@@ -724,6 +724,129 @@ Lowering `KEEP` discards older samples on the next write. Both `KEEP` and
 works without Docker. An empty history returns `[]`. Configuration
 snapshots exclude monitoring history.
 
+#### Live terminal dashboard
+
+Run `make monitor-dashboard` from the checkout on macOS or Linux. No
+server setup or SQLite writer is required. The dashboard reads live data
+without starting containers or writing history. Host metrics work before
+the first deployment. Services show `not-configured` until Compose is
+generated and `not-running` when stopped. Run `make multi-up` for live
+container statistics and site HTTPS checks.
+
+```sh
+make monitor-dashboard
+make monitor-dashboard INTERVAL=2
+make monitor-dashboard COUNT=1
+make monitor-dashboard LAYOUT=server
+```
+
+The terminal refreshes five seconds after each completed sample by default.
+Press Ctrl+C to exit. Green means healthy, yellow indicates a warning and
+red indicates a critical condition. Missing measurements appear as `--`.
+Set `NO_COLOR=1` to disable colors. With `TERM=dumb` frames print in sequence.
+Redirected output defaults to one plain snapshot. Use a positive `COUNT`
+for a fixed number of frames. For staged servers also pass `SERVER_ROOT`.
+
+On macOS, Mach counters measure aggregate CPU use and uptime including
+sleep. RAM usage is an estimate based on physical memory minus free,
+inactive and speculative pages from `vm_stat`. It can differ from Activity
+Monitor. Project disk space belongs to the Mac. Docker storage totals
+come from Docker Desktop when available. The Linux VM filesystem and
+systemd checks are skipped on macOS.
+
+To save host metrics locally, run the following commands. Local thresholds
+use the same [settings](#monitoring-thresholds) in `.multisite/monitoring.json`
+(or `$MULTI_DIR/monitoring.json`).
+
+```sh
+make monitor-watch HOST_METRICS=1 COUNT=3 INTERVAL=5
+make monitor-history LIMIT=3
+```
+
+#### Linux server resources and health
+
+Run these commands from the tooling checkout after initializing the server.
+They select the server layout automatically. Pass the same `SERVER_ROOT`
+for a staging installation.
+
+```sh
+make server-monitor
+make server-monitor-history LIMIT=20
+make server-health
+```
+
+- `server-monitor` prints a fresh JSON sample with `host`, per-service
+  `services`, UTC `timestamp`, collection duration, `status`, `critical`
+  and `healthy`. It returns success when it can produce a report, including
+  an unhealthy one.
+- `server-health` runs the same live probes and prints a smaller summary
+  with `status`, `healthy`, `critical` and `warnings`. Use it in scripts.
+  A critical condition returns a nonzero exit code. Warnings alone return
+  success. Neither live command writes a sample or changes services.
+- `server-monitor-history` reads the most recent server samples from
+  SQLite, newest first, without Docker or systemd. It includes the host
+  metrics and overall status. Older samples without host metrics do not
+  count toward `LIMIT`. Use `make monitor-history LAYOUT=server` for full
+  entries including older site-only records.
+
+The existing `drogular-monitor.service` runs `monitor-watch LAYOUT=server`.
+Each cycle adds host data to the same JSON record in
+`/var/lib/drogular-hosting/monitoring/history.sqlite3`. The interval, single
+writer lock and retention rules above still apply. No schema migration or
+second service is required. Restart an already running collector once after
+updating the checkout with `sudo systemctl restart drogular-monitor.service`.
+For a standalone test with the service stopped, use
+`make monitor-watch LAYOUT=server COUNT=1`. The local collector continues
+to record only the application stack by default.
+
+| Host field | Meaning |
+| --- | --- |
+| `cpu_percent` | Aggregate busy CPU over a 250 ms sample of Linux `/proc/stat`, from 0 to 100. I/O wait counts as idle. |
+| `memory` | Total and available bytes from `/proc/meminfo`, with used percent based on MemAvailable. |
+| `uptime_seconds` | Whole seconds since boot from `/proc/uptime`. |
+| `disks` | Capacity, available bytes and free percent for root, server state, backups and Docker's data directory. Paths can share one filesystem. |
+| `docker` | Counts and estimated bytes for images, containers, local volumes and build cache from `docker system df`. Categories can share storage. |
+| `backups` | Regular file sizes under backups, count of snapshot candidates, invalid count and UTC creation time and age of the newest checksum-verified manual or automatic snapshot. Symlinks and future timestamps cannot establish freshness. |
+| `systemd` | Load, active and enablement states and last result for the seven managed units. Staging skips the host manager. |
+
+Unavailable probes return null and add warnings so the remaining metrics
+are still recorded. Snapshot checks
+cache timestamps for up to 256 unchanged files in the collector process.
+Snapshot contents and service environment variables are excluded from host
+metrics. Backup age measures local configuration snapshots only.
+
+#### Monitoring thresholds
+
+Optionally create `/etc/drogular-hosting/monitoring.json` (under
+`SERVER_ROOT` when staging). The defaults below apply to omitted keys.
+The collector reads the file each cycle. Invalid settings or a symbolic
+link produce `thresholds.unavailable` and restore all defaults for that
+sample. Inspect `host.thresholds` for the effective values.
+
+```json
+{
+  "cpu_warn_percent": 90,
+  "memory_warn_percent": 90,
+  "disk_warn_free_percent": 15,
+  "disk_critical_free_percent": 5,
+  "backup_warn_hours": 36
+}
+```
+
+Use whole percentages from 1 to 100 and a backup age from 1 to 8760
+hours. The critical free-space threshold must be lower than the warning
+threshold. Thresholds include equality. CPU, memory and backup age alert
+at or above their limits. Disk space alerts at or below its limits.
+
+- `ok` means all probes passed without warnings.
+- `warning` covers high usage, low free space, missing, invalid or stale
+  backups, unavailable probes and inactive or missing expected units.
+  An intentionally disabled update timer and idle one-shot jobs are normal.
+- `critical` covers a failed systemd job, critically low free space, invalid
+  site catalog or an unhealthy Docker or HTTPS service. Intentionally stopped
+  sites also fail the application check. The collector keeps recording
+  critical samples and never restarts a site or deletes data in response.
+
 #### Configuration snapshots
 
 Create a local snapshot without starting Docker and check its integrity.
@@ -841,6 +964,10 @@ the staging stack. Use `ENV=production` for the production stack.
 | `make server-layout` | Preview persistent server paths as JSON. |
 | `make server-init` | Initialize missing server paths and seed a new catalog. |
 | `make server-check` | Check Linux ARM64 server readiness and print JSON. |
+| `make monitor-dashboard` | Watch local or server health and resources in the terminal. |
+| `make server-monitor` | Read live server and application metrics. |
+| `make server-monitor-history` | Read server resource history from SQLite. |
+| `make server-health` | Return a live health summary and fail on critical conditions. |
 | `make server-services-plan` | Preview managed systemd units and schedules. |
 | `make server-services-install` | Install the monitor and maintenance timers. |
 | `make server-services-status` | Report managed unit states as JSON. |

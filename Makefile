@@ -54,6 +54,9 @@ site_targets := site-list site-up site-down site-restart site-status site-logs
 .PHONY: website-image verify-website build-website help up down restart status logs validate test test-integration
 
 help:
+	@echo "  monitor-dashboard [INTERVAL=5] [COUNT=1]  Live local or server terminal dashboard"
+	@echo "  server-monitor / server-health  Live host and site metrics or health summary"
+	@echo "  server-monitor-history [LIMIT=20]  Read server samples from SQLite"
 	@echo "  server-services-plan / server-services-install  Preview or install systemd units"
 	@echo "  server-services-status / server-services-uninstall  Inspect or remove managed units"
 	@echo "  test-services  Test unit management and scheduled maintenance"
@@ -259,6 +262,20 @@ update-check:
 test-updates: update-check package-images
 	sh tests/registry.sh updates
 
+.PHONY: monitor-dashboard
+monitor-dashboard:
+	@python3 -B scripts/dashboard.py $(multi)
+
+host_targets := server-monitor server-monitor-history server-health
+.PHONY: $(host_targets)
+ifeq ($(LAYOUT),server)
+$(host_targets): layout-check
+	@python3 -B scripts/operations.py $@ $(multi)
+else
+$(host_targets):
+	@$(MAKE) -s --no-print-directory LAYOUT=server $@
+endif
+
 .PHONY: monitor monitor-watch monitor-history backup backup-watch backup-verify operations-check
 monitor monitor-watch monitor-history:
 	@python3 -B scripts/operations.py $@ $(multi)
@@ -271,5 +288,7 @@ restore-plan restore:
 	@python3 -B scripts/restore.py $@
 
 operations-check:
+	python3 -B tests/dashboard.py
+	python3 -B tests/host_metrics.py
 	python3 -B tests/operations.py
 	python3 -B tests/restore.py

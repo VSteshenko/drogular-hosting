@@ -37,6 +37,10 @@ def main(project):
     sites = {file.stem: json.loads(file.read_text())
              for file in Path(os.environ["SITES_DIR"]).glob("*.json")}
     require(set(containers) == set(sites) | {"nginx"}, "Unexpected set of services")
+    for name, info in containers.items():
+        log = info["HostConfig"]["LogConfig"]
+        require(log["Type"] == "json-file" and log["Config"].get("max-size") == "10m"
+                and log["Config"].get("max-file") == "3", f"{name}: unexpected log rotation")
     proxy = containers["nginx"]
     networks = proxy["NetworkSettings"]["Networks"]
     require(set(networks) == {f"{project}_site-{name}" for name in sites},

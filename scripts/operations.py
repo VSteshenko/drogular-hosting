@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 
+import host_metrics
 from deploy import check_https, inspect, running
 from layout import server_layout
 from sites import ROOT, load, unique
@@ -83,23 +84,39 @@ def resources(containers, report):
         return
 
 
-def sample(compose, output, sites):
+def sample(compose, output, sites, layout=None, *, dashboard=False):
     start = time.monotonic()
     record = {"timestamp": datetime.now(timezone.utc).isoformat(), "services": {}, "healthy": False}
     try:
-        report = collect(compose, output, load(sites), stats=True)
+        catalog = load(sites)
+        if dashboard and not (output / "compose.json").exists():
+            report = {name: {"healthy": False, "status": "not-configured", "https": None}
+                      for name in ["nginx", *catalog]}
+        else:
+            report = collect(compose, output, catalog, stats=True)
+        if dashboard:
+            for name, site in catalog.items():
+                report[name]["host"] = site["host"]
         record.update(services=report, healthy=all(s["healthy"] for s in report.values()))
     except (ValueError, OSError):
         record["error"] = "Could not load the site catalog"
+    if layout or dashboard or os.getenv("HOST_METRICS") == "1":
+        host = host_metrics.collect(layout, verify)
+        failures = ["service." + name for name, item in record["services"].items() if not item["healthy"]]
+        if "error" in record:
+            failures.append("catalog.invalid")
+        critical = failures + host["critical"]
+        record.update(host=host, healthy=not critical, critical=critical,
+                      status="critical" if critical else "warning" if host["warnings"] else "ok")
     record["duration_ms"] = round((time.monotonic() - start) * 1000)
     return record
 
 
-def watch(compose, output, sites, folder=None):
+def watch(compose, output, sites, layout=None):
     interval = number("INTERVAL", 60, 1, 86400)
     count = number("COUNT", 0, 0, 1000000)
     keep = number("KEEP", 1440, 1, 100000)
-    folder = folder or output / "monitor"
+    folder = layout.state / "monitoring" if layout else output / "monitor"
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (folder / "writer.lock").open("a") as lock:
         try:
@@ -109,7 +126,7 @@ def watch(compose, output, sites, folder=None):
         with closing(sqlite3.connect(folder / "history.sqlite3")) as db:
             db.execute("CREATE TABLE IF NOT EXISTS samples (id INTEGER PRIMARY KEY, payload TEXT NOT NULL)")
             while True:
-                payload = json.dumps(sample(compose, output, sites), allow_nan=False)
+                payload = json.dumps(sample(compose, output, sites, layout), allow_nan=False)
                 with db:
                     db.execute("INSERT INTO samples(payload) VALUES (?)", (payload,))
                     db.execute("DELETE FROM samples WHERE id <= "
@@ -122,13 +139,24 @@ def watch(compose, output, sites, folder=None):
                 time.sleep(interval)
 
 
-def history(output, folder=None):
+def history(output, folder=None, host_only=False):
     limit = number("LIMIT", 20, 1, 100000)
     path = (folder or output / "monitor") / "history.sqlite3"
     if not path.exists():
         print("[]")
         return 0
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        if host_only:
+            rows = db.execute("SELECT payload FROM samples ORDER BY id DESC")
+            entries = []
+            for (payload,) in rows:
+                item = json.loads(payload)
+                if "host" in item:
+                    entries.append({k: item[k] for k in ("timestamp", "status", "critical", "host")})
+                    if len(entries) == limit:
+                        break
+            print(json.dumps(entries))
+            return 0
         rows = db.execute("SELECT payload FROM samples ORDER BY id DESC LIMIT ?", (limit,))
         print("[" + ",\n".join(row[0] for row in rows) + "]")
     return 0
@@ -248,10 +276,19 @@ def main(action, compose):
     layout = server_layout()
     backups = layout.state / "backups" if layout else ROOT / "backups"
     monitoring = layout.state / "monitoring" if layout else None
-    if action == "monitor-history":
-        return history(output, monitoring)
+    if action in ("monitor-history", "server-monitor-history"):
+        return history(output, monitoring, action == "server-monitor-history")
+    if action in ("server-monitor", "server-health"):
+        record = sample(compose, output, sites, layout)
+        if action == "server-monitor":
+            print(json.dumps(record, indent=2, allow_nan=False))
+            return 0
+        summary = {k: record[k] for k in ("timestamp", "status", "healthy", "critical")}
+        summary["warnings"] = record["host"]["warnings"]
+        print(json.dumps(summary, indent=2))
+        return int(not record["healthy"])
     if action == "monitor-watch":
-        return watch(compose, output, sites, monitoring)
+        return watch(compose, output, sites, layout)
     if action == "monitor":
         return monitor(compose, output, load(sites))
     if action == "backup-watch":

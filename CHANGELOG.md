@@ -2,6 +2,14 @@
 
 ## Unreleased · 0.6
 
+- Watch host and container health with `make monitor-dashboard` on macOS
+  and Linux. Add native macOS CPU, RAM and uptime metrics and opt into
+  local SQLite recording with `make monitor-watch HOST_METRICS=1`.
+- Collect Linux host, disk, Docker, backup and systemd metrics alongside
+  site checks in the existing SQLite history. Inspect live samples with
+  `make server-monitor` and recent results with `make server-monitor-history`.
+- Report warnings and critical conditions with `make server-health`.
+  Reload optional thresholds from the server configuration each cycle.
 - Preview, install, inspect and remove systemd units with the
   `server-services-*` commands. Start monitoring on boot, schedule
   verified backups and opt in to updates with `UPDATE_SITES`.

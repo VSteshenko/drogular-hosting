@@ -16,15 +16,24 @@ server_make multi-config
 trap 'server_make multi-down; rm -rf "$work"' EXIT
 server_make multi-up
 server_make monitor
+server_make backup >/dev/null
+# Use a small critical threshold on shared test hosts.
+echo '{"disk_critical_free_percent":1}' > "$work/etc/drogular-hosting/monitoring.json"
+server_make server-monitor > "$work/live"
+server_make server-health > "$work/health"
 server_make monitor-watch COUNT=1 > "$work/sample"
 server_make monitor-history > "$work/history"
-python3 - "$work/sample" "$work/history" <<'PY'
+server_make server-monitor-history LIMIT=1 > "$work/host-history"
+python3 - "$work/sample" "$work/history" "$work/live" "$work/health" "$work/host-history" <<'PY'
 import json
 from pathlib import Path
 import sys
 
-sample, history = (json.loads(Path(path).read_text()) for path in sys.argv[1:])
+sample, history, live, health, hosts = (json.loads(Path(path).read_text()) for path in sys.argv[1:])
 assert sample["healthy"] and history == [sample]
+assert health["healthy"] and live["host"]["docker"]["images"]["count"] > 0
+assert live["host"]["backups"]["last_verified"]
+assert len(hosts) == 1 and hosts[0]["host"] == sample["host"]
 PY
 test -s "$state/monitoring/history.sqlite3"
 cp "$state/tls/cert.pem" "$work/valid.pem"

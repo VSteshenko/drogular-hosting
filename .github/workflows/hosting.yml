@@ -147,6 +147,11 @@ jobs:
           make site-up SITE=mini-store
           make monitor
           test -s "$state/monitoring/history.sqlite3"
+          make server-monitor-history LIMIT=1 > "$RUNNER_TEMP/host-history.json"
+          jq -e '.[0].host | (.cpu_percent >= 0 and .cpu_percent <= 100)
+            and .memory.total_bytes > 0 and .uptime_seconds > 0
+            and .systemd["drogular-monitor.service"].LoadState == "loaded"' "$RUNNER_TEMP/host-history.json"
+          make server-health
       - name: Package tested images
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         run: make package-images
