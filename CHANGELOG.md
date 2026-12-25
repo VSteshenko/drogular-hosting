@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased · 0.6
+
+- Inspect Linux ARM64 host readiness with `make server-check`. Report
+  Docker and Compose compatibility, system tools, capacity and loopback
+  port conflicts as JSON. Recognize an existing multi-site proxy.
+- Run isolated readiness tests with `make test-server` and repeat the
+  live check on the Linux ARM64 CI runner.
+
 ## 0.5.0
 
 This release adds monitoring and configuration recovery for local multi-site

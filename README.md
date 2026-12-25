@@ -1,6 +1,6 @@
 # drogular-hosting
 
-## 0.5.0 · Monitoring and backups
+## 0.6.0 · Linux server deployment (in development)
 
 Run Drogular Website alone or host multiple applications behind one
 Nginx instance. Each site has its own Docker network and resource limits.
@@ -33,6 +33,48 @@ Open [Drogular Website](http://127.0.0.1:8090/). The `/healthz` endpoint
 checks Nginx only. Compose waits for the application's internal
 `/health/ready` check before starting Nginx. The proxy returns 404 for
 `/health` and `/__drogular` and their subpaths.
+
+### Linux server readiness
+
+Run from the hosting checkout on the intended host with GNU Make and
+Python 3.9+ already installed. No Website checkout or Python packages
+are needed. See the [0.6 plan](docs/0.6.0.md) for the remaining work.
+
+```sh
+make server-check
+make test-server
+```
+
+The first command prints a JSON object with a boolean `ready` and a
+`checks` object. Each entry has a `status` (pass, warn or fail), observed
+`value` and suggested `action`. Any failure produces a nonzero exit.
+Warnings alone allow success. Make diagnostics go to stderr. For scripts
+without Make, `python3 -B scripts/server.py` returns 0 or 1 directly.
+The second command runs isolated tests without Docker.
+
+- The current release requires Linux ARM64 on both host and Docker
+  Engine. Run as the intended operator with access to a local Docker
+  Unix socket. A remote Docker context cannot validate this host.
+  macOS development still works and reports an unsupported server OS.
+- The check queries systemd (degraded is a warning), tests OpenSSL
+  `req -addext` support and checks Compose `up --wait`. It renders the
+  multi-site proxy configuration in memory to verify `!reset` and
+  `!override` behavior.
+- The initial planning thresholds are 2048 MiB available RAM (1408 MiB
+  of default container limits plus headroom) and 5120 MiB free on the
+  checkout filesystem (room for images, updates and snapshots). Lower
+  values block readiness. Unknown capacity produces a warning. CPU count
+  is informational. Check separate Docker and data filesystems manually.
+- The probe checks Docker port mappings and briefly tries to bind IPv4
+  loopback TCP ports 80 and 443 without listening. When privileged binds
+  are denied it checks Linux IPv4 listeners in `/proc/net/tcp`. The
+  expected `drogular-hosting-multi` Nginx mappings count as `managed`.
+  Use `make monitor` separately to verify a running stack's health.
+
+The probe uses no sudo, installs nothing, pulls no images and starts no
+services. It leaves project files and containers unchanged. A passing
+result describes the host at the time of the check. It does not test
+registry credentials or install a release.
 
 ### Multiple sites on one Nginx instance
 
@@ -559,6 +601,8 @@ the staging stack. Use `ENV=production` for the production stack.
 
 | Command | Action |
 | --- | --- |
+| `make server-check` | Check Linux ARM64 server readiness and print JSON. |
+| `make test-server` | Run isolated server readiness tests. |
 | `make up` | Start the stack and wait up to 45 seconds for health. |
 | `make down` | Remove the selected stack and its network. |
 | `make restart` | Validate the configuration, then recreate containers to apply changes. |

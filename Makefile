@@ -32,6 +32,8 @@ site_targets := site-list site-up site-down site-restart site-status site-logs
 .PHONY: website-image verify-website build-website help up down restart status logs validate test test-integration
 
 help:
+	@echo "  server-check  Report Linux ARM64 server readiness as JSON"
+	@echo "  test-server  Run server readiness tests without a live Docker engine"
 	@echo "  monitor-watch [INTERVAL=60] [COUNT=0] [KEEP=1440]  Record health and resource samples"
 	@echo "  monitor-history [LIMIT=20]  Show newest samples first"
 	@echo "  monitor  Report multi-site health as JSON"
@@ -164,7 +166,14 @@ check-lock:
 pin-website:
 	@python3 scripts/website_lock.py --set "$$REVISION"
 
-ci: operations-check check-lock registry-check update-check
+.PHONY: server-check test-server
+server-check:
+	@python3 -B scripts/server.py
+
+test-server:
+	python3 -B tests/server.py
+
+ci: test-server operations-check check-lock registry-check update-check
 	$(MAKE) build-multisite
 	$(MAKE) test-release
 

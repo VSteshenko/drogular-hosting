@@ -64,6 +64,17 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+      - name: Exercise read-only server checks on Linux ARM64
+        run: |
+          set -euo pipefail
+          files=$(git status --porcelain --untracked-files=all)
+          containers=$(docker ps -aq --no-trunc | sort)
+          for attempt in 1 2; do
+            echo "Readiness check $attempt"
+            make server-check
+            test "$files" = "$(git status --porcelain --untracked-files=all)"
+            test "$containers" = "$(docker ps -aq --no-trunc | sort)"
+          done
       - name: Check out the exact public Website commit
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
