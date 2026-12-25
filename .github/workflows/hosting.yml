@@ -167,8 +167,14 @@ jobs:
           base="drogular-hosting-$GITHUB_REF_NAME"
           git archive --prefix="$base/" --format=tar.gz -o "$base.tar.gz" "$GITHUB_SHA"
           sha256sum "$base.tar.gz" > "$base.tar.gz.sha256"
+          notes="releases/$GITHUB_REF_NAME.md"
+          if [[ -s "$notes" ]]; then
+            args=(--notes-file "$notes")
+          else
+            args=(--generate-notes --notes "Linux ARM64 images verified by digest. See registry.env for deployment pins.")
+          fi
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "Drogular Hosting $GITHUB_REF_NAME" \
-            --generate-notes --notes "Linux ARM64 images verified by digest. See registry.env for deployment pins." \
+            "${args[@]}" \
             "$base.tar.gz" "$base.tar.gz.sha256" dist/registry/registry.env dist/registry/release.json
 
   propose:

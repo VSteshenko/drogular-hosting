@@ -1,17 +1,26 @@
 # Changelog
 
-## Unreleased · 0.5
+## 0.5.0
 
-- Preview and restore multi-site configuration snapshots with explicit
-  confirmation, saved originals and rollback on failure.
-- Schedule verified configuration snapshots with `make backup-watch`.
-  Rotate automatic copies separately from manual backups.
-- Collect health, CPU, memory and PID samples with `make monitor-watch`.
-  Read bounded local SQLite history with `make monitor-history`.
-- Report multi-site Docker health, restart counts and built-in HTTPS checks
-  with `make monitor`.
-- Save local configuration snapshots with `make backup` and check their
-  integrity with `make backup-verify`.
+This release adds monitoring and configuration recovery for local multi-site
+deployments. Snapshots cover the site catalog, Website revision lock and
+deployment records. Application data, Docker volumes and TLS keys remain
+outside the scope of these backups.
+
+### Added
+
+- Check container health, restart counts and HTTPS responses across all
+  sites with `make monitor`.
+- Track CPU, memory and PID usage with `make monitor-watch`. Review recent
+  samples from the local SQLite database with `make monitor-history`.
+- Save a configuration snapshot with `make backup` and check its integrity
+  with `make backup-verify`.
+- Schedule verified snapshots with `make backup-watch`. Rotate automatic
+  copies separately so manual backups are preserved.
+- Preview files to add, replace or remove with `make restore-plan`. Apply
+  the reviewed plan with `make restore` and its confirmation token.
+- Save the original files before restoring and attempt to roll back changes
+  if a write or verification fails.
 
 ## 0.4.0
 

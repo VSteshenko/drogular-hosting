@@ -1,6 +1,6 @@
 # drogular-hosting
 
-## 0.5 · Monitoring and backups (in development)
+## 0.5.0 · Monitoring and backups
 
 Run Drogular Website alone or host multiple applications behind one
 Nginx instance. Each site has its own Docker network and resource limits.
