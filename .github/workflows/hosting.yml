@@ -67,11 +67,17 @@ jobs:
       - name: Exercise read-only server checks on Linux ARM64
         run: |
           set -euo pipefail
+          # A fresh runner can accept jobs while systemd is still starting.
+          state=$(timeout 60 systemctl is-system-running --wait || true)
+          echo "Runner systemd state: $state"
           files=$(git status --porcelain --untracked-files=all)
           containers=$(docker ps -aq --no-trunc | sort)
           for attempt in 1 2; do
             echo "Readiness check $attempt"
-            make server-check
+            if ! make server-check | tee "$RUNNER_TEMP/readiness.json"; then
+              jq -r '.checks | to_entries[] | select(.value.status == "fail") | "::error::Failed readiness check: " + .key + " " + (.value.value | tostring)' "$RUNNER_TEMP/readiness.json"
+              exit 1
+            fi
             test "$files" = "$(git status --porcelain --untracked-files=all)"
             test "$containers" = "$(docker ps -aq --no-trunc | sort)"
           done
