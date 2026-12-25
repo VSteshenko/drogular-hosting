@@ -8,35 +8,11 @@ import sys
 import tempfile
 
 from layout import server_layout
-from deploy import REPO, version
+from deploy import check_pin, check_state
 from operations import checksum, verify
-from registry import DIGEST, SHA, require
+from registry import require
 from sites import LABEL, ROOT, unique, validate
 from website_lock import update
-
-
-def check_pin(pin, target):
-    require(isinstance(pin, dict) and set(pin) == {"version", "hosting", "website", "image"},
-            "Invalid release record")
-    version(pin["version"])
-    for key in ("hosting", "website"):
-        require(re.fullmatch(SHA, pin[key]), "Invalid revision")
-    prefix = f"ghcr.io/{REPO.lower()}/{target}@"
-    require(re.fullmatch(re.escape(prefix) + DIGEST, pin["image"]), "Unexpected release image")
-
-
-def check_state(record, target):
-    require(isinstance(record, dict) and set(record) == {"target", "current", "previous"}
-            and record["target"] == target, "Invalid deployment record")
-    check_pin(record["current"], target)
-    previous = record["previous"]
-    if previous is not None:
-        require(isinstance(previous, dict) and re.fullmatch(DIGEST, previous["image_id"]),
-                "Invalid previous image ID")
-        if set(previous) == {"image", "image_id"}:
-            validate("previous", {"host": "previous.localhost", "port": 80, "image": previous["image"]})
-        else:
-            check_pin({k: v for k, v in previous.items() if k != "image_id"}, target)
 
 
 def desired(source, root):
@@ -115,6 +91,15 @@ def replace(path, content):
 
 def apply(files, before, folders, changes, backups):
     require(not backups.is_symlink(), "Unsafe backup directory")
+    # Do not silently duplicate legacy inline credentials in recovery copies.
+    for key, content in before.items():
+        if key.startswith("sites/"):
+            try:
+                site = json.loads(content)
+            except ValueError:
+                continue  # Preserve recovery of damaged files.
+            if isinstance(site, dict) and "environment" in site:
+                validate(Path(key).stem, site)
     backups.mkdir(mode=0o700, exist_ok=True)
     recovery = Path(tempfile.mkdtemp(prefix="before-restore-", dir=backups))
     for group, folder in folders.items():

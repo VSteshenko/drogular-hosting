@@ -126,8 +126,8 @@ mounts inside the state root.
 
 Compose reads `.env.production.example` followed by `hosting.env`.
 Exported shell values take precedence. Keep credentials out of both
-the catalog and generated files. The directories `/etc/drogular-hosting/secrets`
-and `/var/lib/drogular-hosting/volumes` are reserved for later work.
+the catalog and generated files. Store [site secrets](#site-secrets) under
+`/etc/drogular-hosting/secrets`. The volumes directory is reserved for later work.
 After bootstrap, server-mode Compose commands use the files under
 `/opt/drogular-hosting/current`. Run Make from the tooling checkout.
 Older releases such as v0.5.0 do not include the bootstrap commands.
@@ -394,7 +394,8 @@ of Website at `https://preview.localhost/`.
 | `target` or `image` | Choose one. Use `website` or `mini-store` for the bundled build targets, or provide a tagged image or digest. |
 | `port` | Container HTTP port. The application must listen on this port. |
 | `health_path` | Internal readiness path, default `/health/ready`. |
-| `environment` | String variables. Mini Store derives its allowed origin from `host`. Keep secrets out of the catalog. |
+| `environment` | Public Mini Store numeric limits only. Mini Store derives its origin from `host`. |
+| `secret_files` | Optional list of [file-backed credential references](#site-secrets). |
 | `cpus` | CPU quota in core units. Defaults to 0.5. Use a number of at least 0.01 within the Docker host's capacity. |
 | `memory_mb`, `pids`, `tmp_mb` | Limits for memory, process count and temporary storage. Defaults are 512 MiB, 64 and 32 MiB. |
 | `internal` | Set to true to use an internal Docker network. Defaults to false. |
@@ -417,6 +418,93 @@ only the bundled targets. Supply other images separately.
 
 The generated configuration and local key stay outside Git. Edit site
 files in `sites/` and shared proxy settings in `nginx/conf.d/proxy.inc`.
+
+### Site secrets
+
+The bundled sites need no application credentials. Mini Store uses two
+public numeric limits and a derived HTTPS origin. The application containers
+use temporary storage under /tmp and have no persistent data volumes.
+Nginx reads routing and TLS files. Keep the TLS private key, Docker registry
+login, GitHub CLI credentials and CI tokens separate from the site catalog.
+The Compose profiles and hosting.env select ports and images. Keep them free
+of credentials too.
+
+For an application that reads a token from a file, add the following field
+to its site JSON. This example assumes a custom site called demo.
+
+```json
+{
+  "secret_files": ["API_TOKEN_FILE"]
+}
+```
+
+Names must be unique uppercase identifiers ending in `_FILE`, starting
+with a letter. The application receives `API_TOKEN_FILE=/run/secrets/API_TOKEN_FILE`.
+It must open that path itself. Only that site's container gets the read-only
+Compose file mount. Another site using the same key has a different source.
+
+```sh
+make secret-set SITE=demo KEY=API_TOKEN_FILE
+make secrets-check
+make multi-up
+```
+
+Run these commands as the project owner. The first prompts without echo.
+For automation, redirect a protected file into the command. Input from
+stdin is preserved byte for byte, including any trailing newline. Accepted
+sizes are 1–65536 bytes. Never put values in command arguments, Make
+variables, shell history, JSON, or CI logs. On a server run `make server-init`
+first, edit the server catalog and add `LAYOUT=server` to each command.
+Use the same `SERVER_ROOT` when staging.
+
+| Layout | Source for this example |
+| --- | --- |
+| Local | `.multisite/secrets/demo.API_TOKEN_FILE` |
+| Server | `/etc/drogular-hosting/secrets/demo.API_TOKEN_FILE` |
+
+Files are plaintext on the host. The owner-only directory (0700) protects
+individual read-only files (0444) so the container user 10001 can read a
+bind mount. Keep the directory private and never mount it wholesale.
+Use encrypted host storage where required. Host administrators, Docker
+operators and the selected application can read the value. Treat catalogs,
+images and restore sources as trusted inputs. The checker verifies file
+type, links, ownership, permissions and size. It cannot verify the credential
+with its issuer. Missing or unsafe sources block rendering and bootstrap.
+
+To rotate, repeat `secret-set`, then run `make site-restart SITE=demo`
+to recreate the container. Atomic replacement leaves existing mounts on
+the old file until recreation. Verify application access and revoke the old
+credential with its issuer. To retire a reference, remove it from the
+catalog, recreate the service, revoke access and remove the obsolete
+source from protected storage. Configuration changes never delete sources.
+
+Plans, monitoring and generated Compose configuration contain no secret
+contents. Source names and paths are visible. `make site-logs` suppresses
+output for sites with declared, generated or still-mounted secrets. Applications
+must avoid logging credentials themselves. Docker retains application
+logs independently, and raw Docker access bypasses this safeguard.
+
+#### Migration and recovery
+
+1. Review every catalog and custom image before upgrading. The only accepted
+   inline environment values are decimal strings (1–10 digits) for
+   `MINISTORE_DEMO_MAX_SESSIONS` and `MINISTORE_DEMO_SESSION_TTL_SECONDS`.
+   Move other settings to application configuration. For credentials,
+   implement file input in the application and replace inline values with
+   references. Migrate all sites before provisioning since validation
+   covers the entire catalog.
+2. Provision fresh credentials, run `make secrets-check`, recreate affected
+   services and revoke exposed credentials. Check old generated Compose
+   files, container environments, Git history, CI artifacts and logs.
+3. Treat old snapshots and before-restore directories as sensitive. Restrict
+   access and review external copies and retention. Existing files are
+   unchanged. A passing checksum only verifies integrity. Restore rejects
+   unsupported inline environment values. For legacy data, recover the
+   catalog in a private workspace, migrate it and create a fresh backup.
+4. New manual and scheduled snapshots store references and public settings.
+   Keep the actual credentials in a separate protected recovery system.
+   Restore preserves existing secret files. On a new host, provision the
+   referenced files after restoring the catalog and before starting sites.
 
 ### Resource and network isolation
 
@@ -860,8 +948,9 @@ the validated site catalog, `website.lock` and existing deployment and failure
 records for configured sites. Avoid editing the catalog during capture.
 A concurrent deployment blocks the snapshot. Retry after the update ends.
 
-Treat snapshots as sensitive. Site environment values are stored in plain
-text. Copy them to protected storage outside this host. The embedded SHA-256
+Treat snapshots as sensitive. Public limits and reference names remain
+visible. See [migration and recovery](#migration-and-recovery) for legacy
+inline credentials. Copy snapshots to protected storage outside this host. The embedded SHA-256
 checksum detects accidental changes and provides no proof of origin.
 Snapshots exclude TLS files, separate environment files, Docker images,
 application data and volumes. Keep the matching hosting checkout separately.
@@ -964,6 +1053,8 @@ the staging stack. Use `ENV=production` for the production stack.
 | `make server-layout` | Preview persistent server paths as JSON. |
 | `make server-init` | Initialize missing server paths and seed a new catalog. |
 | `make server-check` | Check Linux ARM64 server readiness and print JSON. |
+| `make secret-set SITE=demo KEY=API_TOKEN_FILE` | Set or rotate a site secret. |
+| `make secrets-check` | Check declared secret sources without displaying values. |
 | `make monitor-dashboard` | Watch local or server health and resources in the terminal. |
 | `make server-monitor` | Read live server and application metrics. |
 | `make server-monitor-history` | Read server resource history from SQLite. |

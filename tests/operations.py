@@ -154,8 +154,11 @@ class Snapshots(unittest.TestCase):
     def test_round_trip(self):
         (self.root / "tls").mkdir()
         (self.root / "tls/key.pem").write_text("private-key")
-        (self.records / "website.json").write_text('{"target":"website"}')
-        (self.records / "website.failed.json").write_text('{"version":"v0.4.0"}')
+        pin = {"version": "v0.4.0", "website": "a"*40, "hosting": "b"*40,
+               "image": "ghcr.io/vsteshenko/drogular-hosting/website@sha256:" + "c"*64}
+        state = {"target": "website", "current": pin, "previous": None}
+        (self.records / "website.json").write_text(json.dumps(state))
+        (self.records / "website.failed.json").write_text(json.dumps(pin))
         (self.records / "removed.json").write_text("invalid")
         path = self.save()
         self.assertNotEqual(path, self.save())

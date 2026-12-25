@@ -57,6 +57,17 @@ class Bootstrap(unittest.TestCase):
         self.assertFalse(self.layout.base.exists())
         b.pull.assert_not_called()
 
+    def test_plan_probes_secret_without_exposing_it(self):
+        b.check_host.side_effect = lambda sandbox: []
+        self.layout.initialize()
+        path = self.layout.sites / "website.json"
+        path.write_text(json.dumps(dict(json.loads(path.read_text()), secret_files=["AUTH_FILE"])))
+        self.assertIn("missing or unsafe secret files", b.bootstrap("server-plan")["blockers"])
+        b.site_secrets.store(self.layout.config / "secrets", "website", "AUTH_FILE", b"private-fixture")
+        plan = b.bootstrap("server-plan")
+        self.assertTrue(plan["ready"])
+        self.assertNotIn("private-fixture", json.dumps(plan))
+
     def test_invalid_metadata(self):
         for key, value in (("version", "v0.6.0"), ("platform", "linux/amd64"),
                            ("hosting", "d" * 40), ("website", "d" * 40),

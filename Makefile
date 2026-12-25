@@ -54,6 +54,8 @@ site_targets := site-list site-up site-down site-restart site-status site-logs
 .PHONY: website-image verify-website build-website help up down restart status logs validate test test-integration
 
 help:
+	@echo "  secret-set SITE=name KEY=NAME_FILE  Store or rotate a declared secret from stdin"
+	@echo "  secrets-check  Validate all declared secret sources"
 	@echo "  monitor-dashboard [INTERVAL=5] [COUNT=1]  Live local or server terminal dashboard"
 	@echo "  server-monitor / server-health  Live host and site metrics or health summary"
 	@echo "  server-monitor-history [LIMIT=20]  Read server samples from SQLite"
@@ -262,6 +264,10 @@ update-check:
 test-updates: update-check package-images
 	sh tests/registry.sh updates
 
+.PHONY: secret-set secrets-check
+secret-set secrets-check:
+	@python3 -B scripts/site_secrets.py $@
+
 .PHONY: monitor-dashboard
 monitor-dashboard:
 	@python3 -B scripts/dashboard.py $(multi)
@@ -288,6 +294,7 @@ restore-plan restore:
 	@python3 -B scripts/restore.py $@
 
 operations-check:
+	python3 -B tests/site_secrets.py
 	python3 -B tests/dashboard.py
 	python3 -B tests/host_metrics.py
 	python3 -B tests/operations.py

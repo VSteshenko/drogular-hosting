@@ -14,6 +14,7 @@ import tempfile
 import deploy
 import operations
 import server
+import site_secrets
 import website_lock
 from layout import ServerLayout
 from registry import DIGEST, TARGETS, require
@@ -196,7 +197,7 @@ def start(layout, tree, record, sandbox):
     try:
         for path, pin in records.items():
             path.write_text(json.dumps(pin, indent=2))
-        render(catalog, state)
+        render(catalog, state, layout.config / "secrets")
         run("sh", str(ROOT / "scripts/local-tls.sh"), "multisite")
         config = json.loads(deploy.command(*cmd, "config", "--format", "json"))["services"]
         for name, site in catalog.items():
@@ -251,6 +252,10 @@ def bootstrap(action):
         catalog = load(layout.sites if layout.sites.exists() else tree / "sites")
         pending = pins(layout, catalog, data)
         blockers = check_host(sandbox)
+        try:
+            site_secrets.check(catalog, layout.config / "secrets")
+        except (OSError, ValueError):
+            blockers.append("missing or unsafe secret files")
         if active:
             layout.validate()
         if not active:

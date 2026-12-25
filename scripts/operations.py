@@ -13,7 +13,7 @@ import tempfile
 import time
 
 import host_metrics
-from deploy import check_https, inspect, running
+from deploy import check_https, check_pin, check_state, inspect, running
 from layout import server_layout
 from sites import ROOT, load, unique
 
@@ -178,12 +178,17 @@ def backup(output, sites, destination, *, automatic=False):
         catalog = load(sites)
         records = {}
         for name in catalog:
-            for suffix in (".json", ".failed.json"):
+            for suffix, check in ((".json", check_state), (".failed.json", check_pin)):
                 path = deployments / (name + suffix)
                 if path.is_symlink():
                     raise ValueError(f"Refusing symbolic link: {path.name}")
                 if path.exists():
-                    records[path.name] = json.loads(path.read_text(), object_pairs_hook=unique)
+                    record = json.loads(path.read_text(), object_pairs_hook=unique)
+                    try:
+                        check(record, catalog[name]["target"])
+                    except (KeyError, TypeError, ValueError):
+                        raise ValueError("Invalid deployment metadata for backup") from None
+                    records[path.name] = record
         now = datetime.now(timezone.utc)
         data = {"format": 1, "created": now.isoformat(), "sites": catalog, "deployments": records,
                 "website_lock": (ROOT / "website.lock").read_text()}

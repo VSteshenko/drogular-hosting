@@ -57,6 +57,23 @@ class Restore(unittest.TestCase):
         recovery, = (self.root / "backups").glob("before-restore-*")
         self.assertEqual((recovery / "sites/website.json").read_bytes(), b"broken")
 
+    def test_restore_keeps_rotated_secret(self):
+        import site_secrets
+        output = self.root / ".multisite"
+        site = {"host": "website.localhost", "target": "website", "port": 8080,
+                "secret_files": ["TOKEN_FILE"]}
+        self.extra.unlink()
+        self.site.write_text(json.dumps(site))
+        site_secrets.store(output / "secrets", "website", "TOKEN_FILE", b"private-original")
+        self.source = backup(output, self.sites, self.root / "backups")
+        self.site.unlink()
+        site_secrets.store(output / "secrets", "website", "TOKEN_FILE", b"private-rotated")
+        plan = self.run_restore()
+        self.assertNotIn("private-", json.dumps(plan) + self.source.read_text())
+        self.run_restore(plan["confirm"])
+        self.assertEqual(json.loads(self.site.read_text()), site)
+        self.assertEqual((output / "secrets/website.TOKEN_FILE").read_bytes(), b"private-rotated")
+
     def test_rollback(self):
         token = self.run_restore()["confirm"]
         write = restore.replace
@@ -79,6 +96,16 @@ class Restore(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.run_restore(value)
         self.assertEqual(self.site.read_text(), "changed")
+
+    def test_legacy_inline_credentials_block_recovery_copy(self):
+        old = {"host": "website.localhost", "target": "website", "port": 8080,
+               "environment": {"PASSWORD": "legacy-fixture"}}
+        self.site.write_text(json.dumps(old))
+        plan = self.run_restore()
+        self.assertNotIn("legacy-fixture", json.dumps(plan))
+        with self.assertRaisesRegex(ValueError, "secret_files"):
+            self.run_restore(plan["confirm"])
+        self.assertFalse(list((self.root / "backups").glob("before-restore-*")))
 
     def test_locked(self):
         with (self.records / "update.lock").open("a") as lock:
@@ -104,6 +131,7 @@ class Restore(unittest.TestCase):
                 lambda d: d["sites"].update({"../outside": d["sites"]["website"]}),
                 lambda d: d["deployments"].update({"../escape.json": {}}),
                 lambda d: d["deployments"]["website.json"]["current"].update(image="wrong:tag"),
+                lambda d: d["sites"]["website"].update(environment={"TOKEN": "legacy"}),
                 lambda d: d["sites"]["website"].update(port=0)):
             data = json.loads(raw)["data"]
             change(data)

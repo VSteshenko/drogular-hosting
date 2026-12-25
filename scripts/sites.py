@@ -7,17 +7,19 @@ from pathlib import Path
 import re
 import sys
 
+import site_secrets
+
 ROOT = Path(__file__).resolve().parents[1]
 LABEL = r"[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?"
 FIELDS = {"host", "target", "image", "port", "memory_mb", "pids", "tmp_mb",
-          "internal", "environment", "health_path", "cpus"}
+          "internal", "environment", "secret_files", "health_path", "cpus"}
 
 
 def unique(pairs):
     result = {}
     for key, value in pairs:
         if key in result:
-            raise ValueError(f"duplicate key {key}")
+            raise ValueError("duplicate key")
         result[key] = value
     return result
 
@@ -55,6 +57,11 @@ def validate(name, site):
         raise ValueError("expected string environment variables")
     if "MINISTORE_DEMO_PUBLIC_ORIGIN" in env:
         raise ValueError("Mini Store origin is derived from host")
+    public = {"MINISTORE_DEMO_MAX_SESSIONS", "MINISTORE_DEMO_SESSION_TTL_SECONDS"}
+    if any(key not in public or not re.fullmatch(r"[0-9]{1,10}", value)
+           for key, value in env.items()):
+        raise ValueError("Only numeric Mini Store settings are public. Migrate credentials to secret_files")
+    site_secrets.validate_keys(site.get("secret_files", []))
 
 
 def load(directory):
@@ -93,7 +100,9 @@ def deployment(output, name, target):
     return None
 
 
-def render(catalog, output):
+def render(catalog, output, secret_dir=None):
+    secret_dir = secret_dir or site_secrets.directory(output)
+    secrets = {}
     revision = dict(line.split("=", 1) for line in (ROOT / "website.lock").read_text().splitlines())["revision"]
     networks = {}
     services = {}
@@ -127,6 +136,12 @@ def render(catalog, output):
             "healthcheck": {"test": ["CMD", "curl", "-fsS", "-o", "/dev/null",
                                      f"http://127.0.0.1:{port}{path}"]},
         }
+        for key in site.get("secret_files", []):
+            source = site_secrets.source(secret_dir, name, key)
+            identifier = name + "." + key
+            secrets[identifier] = {"file": str(source).replace("$", "$$")}
+            services[name].setdefault("secrets", []).append({"source": identifier, "target": key})
+            env[key] = "/run/secrets/" + key
         blocks.append(f"""server {{
     server_name {host};
     set $backend {name}:{port};
@@ -148,7 +163,10 @@ def render(catalog, output):
     routes.write_text(redirect + "\n".join(blocks))
     routes.chmod(0o644)
     (output / "hosts").write_text("\n".join(hosts) + "\n")
-    (output / "compose.json").write_text(json.dumps({"services": services, "networks": networks}, indent=2))
+    config = {"services": services, "networks": networks}
+    if secrets:
+        config["secrets"] = secrets
+    (output / "compose.json").write_text(json.dumps(config, indent=2))
 
 
 if __name__ == "__main__":

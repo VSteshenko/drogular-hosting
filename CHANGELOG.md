@@ -2,6 +2,12 @@
 
 ## Unreleased · 0.6
 
+- Add per-site Compose secret files, hidden input, atomic rotation and
+  validation with `make secret-set` and `make secrets-check`. Suppress
+  site logs for declared secret mounts and keep contents out of snapshots.
+- **Migration required for custom environments.** Only public numeric
+  Mini Store limits remain valid inline. Review the
+  [migration instructions](README.md#migration-and-recovery) before upgrading.
 - Watch host and container health with `make monitor-dashboard` on macOS
   and Linux. Add native macOS CPU, RAM and uptime metrics and opt into
   local SQLite recording with `make monitor-watch HOST_METRICS=1`.

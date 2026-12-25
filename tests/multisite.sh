@@ -8,13 +8,13 @@ trap 'rm -rf "$work"' EXIT
 export MULTI_DIR="$work/generated" SITES_DIR="$work/sites"
 mkdir "$SITES_DIR"
 cp sites/website.json sites/mini-store.json "$SITES_DIR/"
-python3 scripts/sites.py
+python3 -B scripts/sites.py
 sh scripts/local-tls.sh multisite
 cp "$MULTI_DIR/tls/cert.pem" "$work/before.pem"
 cat > "$SITES_DIR/preview.json" <<'JSON'
 {"host":"preview.localhost","target":"website","port":8080}
 JSON
-python3 scripts/sites.py
+python3 -B scripts/sites.py
 compose() {
     docker compose -p "$project" --env-file .env.production.example \
         -f compose.multisite.yaml -f "$MULTI_DIR/compose.json" \
@@ -60,14 +60,14 @@ site site-logs SITE=website >"$work/logs"
 # Regenerating files alone must not make a new route appear active.
 cp "$SITES_DIR/preview.json" "$work/original.json"
 sed 's/preview.localhost/changed.localhost/' "$work/original.json" > "$SITES_DIR/preview.json"
-python3 scripts/sites.py
+python3 -B scripts/sites.py
 if site site-restart SITE=preview >"$work/drift" 2>&1; then
     echo "Expected a stale routing table to be rejected" >&2
     exit 1
 fi
 grep -q 'Site routes changed' "$work/drift"
 mv "$work/original.json" "$SITES_DIR/preview.json"
-python3 scripts/sites.py
+python3 -B scripts/sites.py
 echo "Independent startup, inspection and routing checks passed"
 http=$(compose port nginx 8081)
 https=$(compose port nginx 8443)
@@ -108,10 +108,25 @@ fi
 # Apply a different resource budget to a single running site.
 cat > "$SITES_DIR/preview.json" <<'JSON'
 {"host":"preview.localhost","target":"website","port":8080,
- "cpus":0.25,"memory_mb":384,"pids":48,"tmp_mb":8}
+ "secret_files":["TEST_TOKEN_FILE"],"cpus":0.25,"memory_mb":384,"pids":48,"tmp_mb":8}
 JSON
+printf %s test-only-token | site secret-set SITE=preview KEY=TEST_TOKEN_FILE
+site secrets-check
 store_id=$(identity mini-store)
 site site-restart SITE=preview
+compose exec -T preview sh -ec 'test "$(cat "$TEST_TOKEN_FILE")" = test-only-token'
+compose exec -T website sh -ec 'test ! -e /run/secrets/TEST_TOKEN_FILE'
+if site site-logs SITE=preview >"$work/private-logs" 2>&1; then exit 1; fi
+grep -q "logs suppressed" "$work/private-logs"
+if grep -Fq test-only-token "$MULTI_DIR/compose.json" "$work/private-logs"; then exit 1; fi
+# Regenerating config without the reference must not expose the old container's logs.
+cp "$SITES_DIR/preview.json" "$work/private-preview.json"
+sed 's/"secret_files":\["TEST_TOKEN_FILE"\],//' "$work/private-preview.json" >"$SITES_DIR/preview.json"
+site multi-config
+if site site-logs SITE=preview >"$work/stale-logs" 2>&1; then exit 1; fi
+grep -q "logs suppressed" "$work/stale-logs"
+mv "$work/private-preview.json" "$SITES_DIR/preview.json"
+site multi-config
 test "$(identity nginx)" = "$proxy_id"
 test "$(identity website)" = "$website_id"
 test "$(identity mini-store)" = "$store_id"
@@ -132,6 +147,7 @@ site monitor-dashboard COUNT=1 >"$work/dashboard"
 grep -Fq "Drogular Hosting  /  local" "$work/dashboard"
 grep -Fq "HTTPS OK" "$work/dashboard"
 site monitor-watch COUNT=1 >"$work/first.json"
+if grep -Fq test-only-token "$work/health.json" "$work/dashboard" "$work/first.json"; then exit 1; fi
 echo "Host routing and demo origin checks passed"
 # Terminate the test process from inside the container so Docker observes
 # an application exit rather than a manual stop of the service.

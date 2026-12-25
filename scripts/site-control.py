@@ -1,4 +1,5 @@
 """Manage a single catalog service without reconciling its neighbors."""
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -30,6 +31,17 @@ def main(action, compose):
     if action == "site-status":
         run("ps", "--all", name)
     elif action == "site-logs":
+        generated = json.loads((output / "compose.json").read_text())
+        blocked = "Application logs suppressed for a service with secret mounts"
+        if catalog[name].get("secret_files") or generated["services"].get(name, {}).get("secrets"):
+            raise ValueError(blocked)
+        # Re-rendering a catalog does not remove mounts from old containers.
+        for container in run("ps", "--all", "-q", name, capture=True).split():
+            mounts = subprocess.check_output(
+                ["docker", "inspect", "--format", "{{range .Mounts}}{{println .Destination}}{{end}}",
+                 container], text=True)
+            if any(path.startswith("/run/secrets/") for path in mounts.splitlines()):
+                raise ValueError(blocked)
         run("logs", "--tail", "100", name)
     elif action == "site-down":
         run("stop", name)

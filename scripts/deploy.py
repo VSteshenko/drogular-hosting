@@ -10,6 +10,8 @@ import sys
 import tempfile
 import time
 
+import sites
+
 from registry import DIGEST, SHA, TARGETS, VERSION, require
 from sites import ROOT, ROUTE_LABEL, deployment, load, render, route_id, unique
 
@@ -19,6 +21,30 @@ REPO = "VSteshenko/drogular-hosting"
 def version(value):
     require(isinstance(value, str) and re.fullmatch(VERSION, value), "Expected a stable vX.Y.Z tag")
     return tuple(map(int, value[1:].split(".")))
+
+
+def check_pin(pin, target):
+    require(isinstance(pin, dict) and set(pin) == {"version", "hosting", "website", "image"},
+            "Invalid release record")
+    version(pin["version"])
+    for key in ("hosting", "website"):
+        require(re.fullmatch(SHA, pin[key]), "Invalid revision")
+    prefix = f"ghcr.io/{REPO.lower()}/{target}@"
+    require(re.fullmatch(re.escape(prefix) + DIGEST, pin["image"]), "Unexpected release image")
+
+
+def check_state(record, target):
+    require(isinstance(record, dict) and set(record) == {"target", "current", "previous"}
+            and record["target"] == target, "Invalid deployment record")
+    check_pin(record["current"], target)
+    previous = record["previous"]
+    if previous is not None:
+        require(isinstance(previous, dict) and re.fullmatch(DIGEST, previous["image_id"]),
+                "Invalid previous image ID")
+        if set(previous) == {"image", "image_id"}:
+            sites.validate("previous", {"host": "previous.localhost", "port": 80, "image": previous["image"]})
+        else:
+            check_pin({k: v for k, v in previous.items() if k != "image_id"}, target)
 
 
 def validate(data, registry="ghcr.io"):
