@@ -37,9 +37,7 @@ def bundle(tag, work, source=None):
                             "--max-filesize", "33554432", "-o", str(work / filename), url],
                            check=True, timeout=100)
     metadata = read_json(source / "release.json")
-    require(isinstance(metadata, dict) and set(metadata) ==
-            {"version", "hosting", "website", "platform", "images"}, "Unexpected release metadata")
-    deploy.validate(metadata)
+    metadata = deploy.validate(metadata)
     require(metadata["version"] == tag, "Release version mismatch")
     path = source / archive
     require(path.stat().st_size <= 32 * 2**20, "Oversized archive")
@@ -99,13 +97,7 @@ def pins(layout, catalog, data):
 
 
 def pull(data):
-    for image in data["images"].values():
-        subprocess.run(["docker", "pull", image], check=True, stdout=sys.stderr, timeout=600)
-        info = json.loads(deploy.command("docker", "image", "inspect", image))[0]
-        require(info["Os"] == "linux" and info["Architecture"] == "arm64", "Wrong image platform")
-        labels = info["Config"]["Labels"] or {}
-        require(labels.get("org.opencontainers.image.revision") == data["website"],
-                "Unexpected application revision")
+    deploy.pull_pair(data)
 
 
 def project(layout, sandbox):

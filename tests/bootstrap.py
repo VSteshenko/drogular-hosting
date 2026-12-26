@@ -17,6 +17,9 @@ from sites import ROOT
 
 class Bootstrap(unittest.TestCase):
     def setUp(self):
+        machine = patch("platform.machine", return_value="aarch64")
+        machine.start()
+        self.addCleanup(machine.stop)
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
@@ -76,6 +79,21 @@ class Bootstrap(unittest.TestCase):
                 self.metadata.write_text(json.dumps({**self.data, key: value}))
                 b.bootstrap("server-up")
         b.pull.assert_not_called()
+
+    @patch("platform.machine", return_value="x86_64")
+    def test_amd64_release(self, machine):
+        with self.assertRaisesRegex(ValueError, "does not support"):
+            b.bootstrap("server-up")
+        b.pull.assert_not_called()
+        metadata = self.data.copy()
+        arm = metadata.pop("images")
+        del metadata["platform"]
+        amd = {k: v[:-64] + "c"*64 for k, v in arm.items()}
+        metadata["platforms"] = {"linux/arm64": arm, "linux/amd64": amd}
+        self.metadata.write_text(json.dumps(metadata))
+        plan = b.bootstrap("server-plan")
+        self.assertEqual(plan["release"]["images"], amd)
+        self.assertEqual(plan["release"]["platform"], "linux/amd64")
 
     def test_checksum(self):
         self.archive.write_bytes(b"corrupt")

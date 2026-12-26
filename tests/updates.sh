@@ -19,10 +19,14 @@ python3 -B scripts/sites.py
 sh scripts/local-tls.sh multisite
 # Start from a distinct local image without changing the catalog or release tag.
 base=$(sh scripts/build-website.sh print website)
+MINISTORE_IMAGE=$(sed -n 's/^MINISTORE_IMAGE=//p' "$work/registry.env")
+export MINISTORE_IMAGE
 export WEBSITE_IMAGE="$project:previous"
 printf 'FROM %s\nLABEL org.drogular.test.previous=true\n' "$base" | docker build -q -t "$WEBSITE_IMAGE" -
 trap 'compose down; docker image rm "$WEBSITE_IMAGE" >/dev/null; cleanup' EXIT
 compose up -d --wait --wait-timeout 60
+test "$(docker inspect -f '{{.Config.Image}}' "$(compose ps -q mini-store)")" = "$MINISTORE_IMAGE"
+site monitor > "$work/initial-monitor.json"
 proxy=$(identity nginx)
 other=$(identity mini-store)
 preview=$(identity preview)
@@ -30,6 +34,27 @@ original=$(identity website)
 old_id=$(docker inspect -f '{{.Image}}' "$(compose ps -q website)")
 site site-update-plan SITE=website
 test "$(identity website)" = "$original"
+# An unrelated Mini Store revision must block a Website update before replacement.
+mixed="$address/vsteshenko/drogular-hosting/mini-store:mixed"
+echo "ghcr.io/vsteshenko/drogular-hosting/mini-store:mixed" >> "$work/tags"
+printf 'FROM %s\nLABEL org.opencontainers.image.revision=wrong\n' "$MINISTORE_IMAGE" | docker build -q -t "$mixed" -
+docker image push "$mixed" > "$work/mixed-push.log"
+mixed_digest=$(sed -n 's/.*digest: \(sha256:[0-9a-f]*\).*/\1/p' "$work/mixed-push.log")
+python3 - "$RELEASE" "$mixed_digest" > "$work/mixed.json" <<'PYTHON'
+import json, sys
+data = json.load(open(sys.argv[1]))
+data["images"]["mini-store"] = data["images"]["mini-store"].split("@")[0] + "@" + sys.argv[2]
+print(json.dumps(data))
+PYTHON
+if site site-update SITE=website RELEASE="$work/mixed.json" >"$work/mixed.log" 2>&1; then
+    echo "Expected a mixed release to fail" >&2
+    exit 1
+fi
+grep -Fq 'Unexpected Website revision' "$work/mixed.log"
+test "$(identity website)" = "$original"
+test "$(identity mini-store)" = "$other"
+test ! -e "$MULTI_DIR/deployments/website.failed.json"
+echo "Mixed release rejected before container replacement"
 site site-update SITE=website
 updated=$(identity website)
 test "$updated" != "$original"

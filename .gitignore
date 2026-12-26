@@ -7,5 +7,6 @@
 .local-tls/
 .multisite/
 /dist/images/
+/dist/bundles/
 /dist/registry/
 /backups/

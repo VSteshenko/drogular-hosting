@@ -12,7 +12,7 @@ import time
 
 import sites
 
-from registry import DIGEST, SHA, TARGETS, VERSION, require
+from registry import DIGEST, SHA, TARGETS, VERSION, PLATFORMS, linux_platform, native_platform, require
 from sites import ROOT, ROUTE_LABEL, deployment, load, render, route_id, unique
 
 REPO = "VSteshenko/drogular-hosting"
@@ -51,13 +51,40 @@ def validate(data, registry="ghcr.io"):
     version(data["version"])
     for key in ("hosting", "website"):
         require(re.fullmatch(SHA, data[key]), f"Invalid {key} revision")
-    require(data["platform"] == "linux/arm64", "Expected a Linux ARM64 release")
-    require(set(data["images"]) == set(TARGETS), "Incomplete image pair")
-    for target, image in data["images"].items():
-        prefix = f"{registry}/{REPO.lower()}/{target}@"
-        require(image.startswith(prefix) and re.fullmatch(DIGEST, image[len(prefix):]),
-                f"Invalid digest or repository for {target}")
-    return data
+    native = native_platform()
+    common = {"version", "hosting", "website"}
+    if "platforms" in data:
+        pairs = data["platforms"]
+        require(set(data) == common | {"platforms"} and isinstance(pairs, dict)
+                and set(pairs) == set(PLATFORMS), "Expected both Linux platforms")
+    else:
+        require(set(data) == common | {"platform", "images"} and data["platform"] == native,
+                f"Release does not support {native}")
+        pairs = {native: data["images"]}
+    seen = set()
+    for pair in pairs.values():
+        require(isinstance(pair, dict) and set(pair) == set(TARGETS), "Incomplete image pair")
+        for target, image in pair.items():
+            prefix = f"{registry}/{REPO.lower()}/{target}@"
+            require(isinstance(image, str) and image.startswith(prefix)
+                    and re.fullmatch(DIGEST, image[len(prefix):]), "Invalid digest or repository")
+            require(image not in seen, "Platform pins must be distinct")
+            seen.add(image)
+    return {**{k: data[k] for k in common}, "platform": native, "images": pairs[native]}
+
+
+def pull_pair(data):
+    require(data["platform"] == native_platform(), "Wrong release platform")
+    result = {}
+    for target, pin in data["images"].items():
+        subprocess.run(["docker", "pull", "--platform", data["platform"], pin],
+                       check=True, stdout=sys.stderr, timeout=600)
+        image = json.loads(command("docker", "image", "inspect", pin))[0]
+        require(image["Os"] + "/" + image["Architecture"] == data["platform"], "Unexpected platform")
+        require((image["Config"]["Labels"] or {}).get("org.opencontainers.image.revision") == data["website"],
+                "Unexpected Website revision")
+        result[target] = image
+    return result
 
 
 def command(*args):
@@ -81,8 +108,9 @@ def latest():
         if run["head_sha"] != sha or run["event"] != "push" or run["conclusion"] != "success":
             continue
         artifacts = api(f"actions/runs/{run['id']}/artifacts")["artifacts"]
-        name = f"registry-linux-arm64-{sha}"
-        if not any(a["name"] == name and not a["expired"] for a in artifacts):
+        names = [f"registry-linux-multi-{sha}", f"registry-linux-{native_platform().split('/')[1]}-{sha}"]
+        name = next((n for n in names if any(a["name"] == n and not a["expired"] for a in artifacts)), None)
+        if not name:
             continue
         with tempfile.TemporaryDirectory() as folder:
             command("gh", "run", "download", str(run["id"]), "--repo", f"github.com/{REPO}",
@@ -190,11 +218,7 @@ def apply(name, catalog, output, compose, data, plan, watch=False):
     if plan:
         return
 
-    subprocess.run(["docker", "pull", pin], check=True, timeout=600)
-    image = json.loads(command("docker", "image", "inspect", pin))[0]
-    require(image["Os"] == "linux" and image["Architecture"] == "arm64", "Unexpected platform")
-    require(image["Config"]["Labels"].get("org.opencontainers.image.revision") == data["website"],
-            "Unexpected Website revision")
+    image = pull_pair(data)[target]
     require(running(compose, name) == container and running(compose, "nginx") == proxy,
             "Stack changed during download")
     old_id = before["Image"]
@@ -262,6 +286,9 @@ def reconcile(action, compose):
     if not data:
         print("No stable release with an available verified artifact")
         return
+    engine = command("docker", "info", "--format", "{{.OSType}}/{{.Architecture}}")
+    require(engine.startswith("linux/") and linux_platform(engine.split("/")[1]) == data["platform"],
+            "Docker engine does not match the selected platform")
     if not (output / "compose.json").exists():
         print(f"{name}: no local deployment, skipping")
         return

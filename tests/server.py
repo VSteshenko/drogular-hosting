@@ -64,6 +64,14 @@ class Readiness(unittest.TestCase):
     def test_amd64(self):
         server.platform.machine.return_value = "x86_64"
         self.commands["docker", "info"] = "linux/x86_64"
+        self.assertTrue(server.report()["ready"])
+        self.commands["docker", "info"] = "linux/amd64"
+        self.assertTrue(server.report()["ready"])
+        self.commands["docker", "info"] = "linux/arm64"
+        self.blocked("engine_platform")
+
+    def test_unsupported(self):
+        server.platform.machine.return_value = "riscv64"
         self.blocked("architecture", "engine_platform")
 
     def test_desktop(self):

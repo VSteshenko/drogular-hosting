@@ -13,6 +13,9 @@ import deploy
 
 class UpdateTests(unittest.TestCase):
     def setUp(self):
+        machine = patch("platform.machine", return_value="aarch64")
+        machine.start()
+        self.addCleanup(machine.stop)
         self.release = {
             "version": "v0.10.0", "hosting": "a" * 40, "website": "b" * 40,
             "platform": "linux/arm64",
@@ -31,6 +34,46 @@ class UpdateTests(unittest.TestCase):
                         ref[:-1], ref.split("@")[0] + ":latest"):
             with self.assertRaises(ValueError):
                 deploy.validate({**self.release, "images": {**self.release["images"], "website": invalid}})
+
+    def multi(self):
+        arm = self.release["images"]
+        amd = {k: v[:-64] + "d"*64 for k, v in arm.items()}
+        return {**{k: self.release[k] for k in ("version", "hosting", "website")},
+                "platforms": {"linux/arm64": arm, "linux/amd64": amd}}
+
+    def test_platform_selection(self):
+        data = self.multi()
+        self.assertEqual(deploy.validate(data), self.release)
+        with patch("platform.machine", return_value="x86_64"):
+            self.assertEqual(deploy.validate(data)["images"], data["platforms"]["linux/amd64"])
+            with self.assertRaisesRegex(ValueError, "does not support"):
+                deploy.validate(self.release)
+        for bad in ({"linux/arm64": self.release["images"]},
+                    {**data["platforms"], "linux/amd64": self.release["images"]},
+                    {**data["platforms"], "linux/amd64": {}}):
+            with self.assertRaises(ValueError):
+                deploy.validate(dict(data, platforms=bad))
+
+    def test_pair_preflight(self):
+        with patch("platform.machine", return_value="x86_64"):
+            data = deploy.validate(self.multi())
+            def image(arch):
+                return json.dumps([{"Os": "linux", "Architecture": arch, "Config": {"Labels": {
+                    "org.opencontainers.image.revision": data["website"]}}}])
+            with patch.object(deploy.subprocess, "run"), patch.object(deploy, "command",
+                    side_effect=[image("amd64"), image("arm64")]), self.assertRaisesRegex(ValueError, "platform"):
+                deploy.pull_pair(data)
+
+    def test_multi_discovery(self):
+        sha = self.release["hosting"]
+        runs = {"workflow_runs": [{"id": 9, "head_sha": sha, "event": "push", "conclusion": "success"}]}
+        artifact = {"name": "registry-linux-multi-" + sha, "expired": False}
+        def fetch(*args):
+            (Path(args[-1]) / "release.json").write_text(json.dumps(self.multi()))
+        with patch("platform.machine", return_value="x86_64"), patch.object(deploy, "command", side_effect=fetch), \
+                patch.object(deploy, "api", side_effect=[[{"name": "v0.10.0", "commit": {"sha": sha}}],
+                                                         runs, {"artifacts": [artifact]}]):
+            self.assertEqual(deploy.latest()["platform"], "linux/amd64")
 
     def test_no_downgrades_or_rewritten_versions(self):
         deploy.check_version({"version": "v0.9.9"}, self.release)

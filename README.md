@@ -52,9 +52,9 @@ Warnings alone allow success. Make diagnostics go to stderr. For scripts
 without Make, `python3 -B scripts/server.py` returns 0 or 1 directly.
 The second command runs isolated tests without Docker.
 
-- The current release requires Linux ARM64 on both host and Docker
-  Engine. Run as the intended operator with access to a local Docker
-  Unix socket. A remote Docker context cannot validate this host.
+- Use a Linux ARM64 or AMD64 host with a matching Docker Engine.
+  Release v0.5.0 supports ARM64 only. Run as the intended operator with
+  access to a local Docker Unix socket. A remote Docker context cannot validate this host.
   macOS development still works and reports an unsupported server OS.
 - The check queries systemd (degraded is a warning), tests OpenSSL
   `req -addext` support and checks Compose `up --wait`. It renders the
@@ -142,11 +142,13 @@ Examples below use the local paths unless indicated otherwise.
 ### First installation from GitHub Releases
 
 Use the current tooling checkout with a matching `website.lock`, GNU
-Make, Python 3.9+, curl, OpenSSL and a local Linux ARM64 Docker Engine
+Make, Python 3.9+, curl, OpenSSL and a local Linux ARM64 or AMD64 Docker Engine
 with Compose. Run on a trusted Linux systemd host as the operator who
 owns the private directories described above. Keep ports 80 and 443
 free. The server commands select the server layout automatically. Set
 the same absolute `SERVER_ROOT` on all commands if staging outside `/`.
+The commands below use the ARM64-only v0.5.0 example. On AMD64 use a
+release with a verified `linux/amd64` pair in `release.json`.
 
 ```sh
 make server-plan VERSION=v0.5.0
@@ -585,8 +587,13 @@ affect a cold build. For deployment, record the registry digest separately.
 
 [Hosting CI and delivery](.github/workflows/hosting.yml) runs on pull
 requests, pushes to main, version tags matching `v*` and manual dispatch.
-The Linux ARM64 job checks out the public Website repository at the locked
-commit, builds both application images and runs the full regression suite.
+The verification matrix runs natively on ARM64 (`ubuntu-24.04-arm`) and
+AMD64 (`ubuntu-24.04`). Each runner checks the host and Docker engine,
+checks out the locked public Website commit, builds both application
+images and runs the regression suite. Each also exercises registry
+round trips, a per-site update and rollback using a disposable registry.
+Main pushes exercise systemd recovery on both platforms. A failure on
+either runner blocks index assembly, publication and scheduled proposals.
 Builds and tests use read-only repository permissions.
 
 Run the same pipeline locally with `make ci`. To test a different Website
@@ -620,7 +627,9 @@ deployment. The draft links to its verification run.
 
 #### Application image bundles
 
-On version tag pushes, the workflow uploads an ARM64 artifact for 14 days.
+On main and version tag pushes the workflow retains two tested bundles
+for 14 days, `hosting-linux-arm64-<commit>` and `hosting-linux-amd64-<commit>`.
+Keep them separate. The application tags inside each archive are identical.
 For local packaging after a successful `make ci`, run `make package-images`.
 The output in `dist/images/` contains the two application images, platform
 and image IDs, the Website lock and SHA-256 checksums. Nginx is separately
@@ -645,36 +654,49 @@ requests `packages: write`. It authenticates to GHCR using the job token.
 Allow package creation for the repository owner and grant the hosting
 repository write access if either package already exists.
 
-The publisher downloads the tested ARM64 bundle from the same workflow
-run. It checks the checksums, Website lock, platform, application revision
-labels and both image IDs before pushing. It does not rebuild the images.
+After both native jobs succeed, a read-only job rehearses index assembly
+against an isolated loopback registry. On an eligible stable tag a single
+publisher downloads the same two bundles. It verifies checksums, lock,
+platform, Website revision and image IDs before the first push. No image
+is rebuilt by the publisher.
 
 | Package | Compose variable |
 | --- | --- |
 | `ghcr.io/vsteshenko/drogular-hosting/website` | `WEBSITE_IMAGE` |
 | `ghcr.io/vsteshenko/drogular-hosting/mini-store` | `MINISTORE_IMAGE` |
 
-Both packages receive a `sha-<full hosting commit>` tag. The application
-source revision comes from `website.lock` and is recorded separately.
-After both images pass a pull by digest and an image ID comparison, the
-publisher applies the hosting version tag to each package. No `latest`
-tag is created. Tags may move on a rerun. Use the complete digest references
-from a successful run for deployment and rollback.
+For each package the publisher stages `sha-<commit>-arm64` and
+`sha-<commit>-amd64`, pulls each manifest by digest for its explicit
+platform and compares the image ID to the tested bundle. Buildx assembles
+a shared `sha-<commit>` index. Both indexes must list exactly the two
+expected platform digests before either version alias is promoted.
+The publisher verifies the version tags against those index digests.
+No `latest` tag is created. Registry writes are separate operations and a
+failed run can leave partial tags. Use only a completed release.
 
-After publication succeeds, a separate job creates a GitHub Release with
-the source archive, its SHA-256 checksum, `registry.env` and `release.json`.
-Reruns preserve the original release assets even if image tags move.
+The GitHub Release contains the source archive, its SHA-256 checksum,
+`registry.env` and `release.json`. The `registry-linux-multi-<commit>`
+Actions artifact retains the same two metadata files for 90 days.
+Reruns preserve existing GitHub Release assets.
 
-The job summary shows both references. The `registry-linux-arm64-<commit>`
-artifact contains `registry.env` and `release.json` for 90 days. The JSON
-records the hosting version, both Git revisions, platform and image pins.
-The two registry writes are separate operations. A failed run can leave
-partial tags. Deploy only the pair from a completed artifact.
+- `registry.env` pins the multi-platform indexes for Compose. Docker
+  selects a matching image for the host.
+- `release.json` records `version`, `hosting`, `website` and a `platforms`
+  object keyed by `linux/arm64` and `linux/amd64`. Each entry contains
+  `website` and `mini-store` references pinned to the individual manifests.
+  Bootstrap and the updater select this pair using the local CPU and
+  require a matching Linux Docker engine. Server plans show the selected
+  `release.platform` and `release.images`.
+- Legacy single-platform metadata with `platform` and `images` is accepted
+  only on the matching architecture. The original v0.5.0 release remains
+  usable on ARM64. Older tooling cannot read the new schema. Upgrade the
+  tooling before installing a multi-platform release. Saved deployment
+  pins remain architecture-specific when moving backups between hosts.
 
 ### Per-site updates
 
-Use the multi-site stack on Linux ARM64 containers. Authenticate Docker for
-read access to the GHCR packages if necessary. Only running sites based on
+Use the multi-site stack on Linux ARM64 or AMD64 containers. Authenticate
+Docker for read access to the GHCR packages if necessary. Only running sites based on
 the bundled `website` and `mini-store` targets are eligible. The updater does
 not change the hosting checkout, site files, Nginx or other applications.
 
@@ -690,7 +712,8 @@ Omit `RELEASE` to discover the newest stable tag among the latest 100 tags
 of `VSteshenko/drogular-hosting`. This requires GitHub CLI (`gh`) signed in
 to github.com with repository and Actions read access. Discovery checks
 successful push runs of `hosting.yml` at that tag's commit, downloads the
-unexpired registry artifact and matches its version and hosting SHA.
+unexpired multi-platform artifact and matches its version and hosting SHA.
+Discovery also recognizes legacy registry artifacts for the native platform.
 When the newest tag lacks a verified artifact, no older release is selected.
 
 ```sh
@@ -706,8 +729,9 @@ per selected site. Concurrent deployments share a lock. A busy watcher
 retries on the next poll.
 
 The plan does not pull or restart containers. Applying a release validates
-the image pair, SHA-256 references, ARM64 platform and Website revision
-label. It pulls only the selected image, waits for Docker health and checks
+both pinned manifests, the native platform and the Website revision
+labels before touching the running service. It pulls the pair and replaces
+only the selected site, waits for Docker health and checks
 the running image ID. Reapplying the same deployment skips recreation.
 Older versions and changed metadata for an already recorded version are
 rejected. Only trust files obtained from the release workflow.
@@ -755,8 +779,8 @@ make test-registry
 make test-updates
 ```
 
-The plan prints names only. The integration test packages the local
-ARM64 images, starts a temporary registry on Docker Engine loopback
+The plan prints the staging tags, commit tags and version aliases.
+The integration test packages native images, starts a temporary registry on Docker Engine loopback
 using host networking, pushes and pulls both images, checks Compose
 resolution and removes its registry and test tags. The test needs Docker
 with Linux host networking. It does not contact GHCR.
@@ -765,8 +789,16 @@ with Linux host networking. It does not contact GHCR.
 `make test-updates` additionally starts three temporary sites, updates
 Website from a distinct local image, verifies pin persistence and confirms
 that Mini Store, Preview and Nginx retain their original containers.
+The test rejects a mixed-revision image pair before replacing a container.
 It then deploys a deliberately unhealthy Website image and checks the
 restored image ID, digest, HTTPS response and deployment record.
+
+To rehearse index assembly on a disposable Linux Docker host, extract
+both bundles from one workflow run into `dist/bundles/arm64/` and
+`dist/bundles/amd64/` in the matching checkout. Run
+`sh tests/registry.sh multi` with Buildx installed. This loads both
+archives, which can replace local application tags. The loopback registry
+must be reachable from both the Docker daemon and the Buildx client.
 
 ### Multi-site monitoring and configuration backups
 
@@ -1071,7 +1103,7 @@ the staging stack. Use `ENV=production` for the production stack.
 | --- | --- |
 | `make server-layout` | Preview persistent server paths as JSON. |
 | `make server-init` | Initialize missing server paths and seed a new catalog. |
-| `make server-check` | Check Linux ARM64 server readiness and print JSON. |
+| `make server-check` | Check Linux ARM64 or AMD64 server readiness and print JSON. |
 | `make secret-set SITE=demo KEY=API_TOKEN_FILE` | Set or rotate a site secret. |
 | `make secrets-check` | Check declared secret sources without displaying values. |
 | `make monitor-dashboard` | Watch local or server health and resources in the terminal. |

@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
+export GITHUB_REPOSITORY=VSteshenko/drogular-hosting
 work=$(mktemp -d)
 container=
 address=
@@ -30,7 +31,9 @@ for attempt in 1 2 3 4 5; do
     sleep 1
 done
 test -n "$address" || { docker logs "$container"; exit 1; }
-python3 -B scripts/registry.py test-local --registry "$address" --version v0.0.0 --output "$work"
+mode=test-local
+if [ "${1:-}" = multi ]; then mode=test-multi; fi
+python3 -B scripts/registry.py "$mode" --registry "$address" --version v0.0.0 --output "$work"
 unset WEBSITE_IMAGE MINISTORE_IMAGE
 export MULTI_DIR="$work/generated"
 python3 -B scripts/sites.py

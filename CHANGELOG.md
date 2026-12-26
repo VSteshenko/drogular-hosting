@@ -2,6 +2,9 @@
 
 ## Unreleased · 0.6
 
+- Build and test Website and Mini Store natively on Linux ARM64 and AMD64.
+  Publish shared GHCR indexes and select platform-specific release pins
+  during installation and updates. Preserve ARM64-only release support.
 - Add optional [encrypted network backups and disaster recovery](docs/disaster-recovery.md)
   with Restic, verified readback, 14-copy retention, staged configuration
   and data recovery, and a two-runner ARM64 rehearsal.

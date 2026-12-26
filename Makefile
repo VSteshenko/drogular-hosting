@@ -68,7 +68,7 @@ help:
 	@echo "  server-status  Check the installed server release and live services"
 	@echo "  server-layout / server-init  Preview or create server paths under SERVER_ROOT (default /)"
 	@echo "  LAYOUT=server  Use initialized server paths for multi-site commands"
-	@echo "  server-check  Report Linux ARM64 server readiness as JSON"
+	@echo "  server-check  Report Linux ARM64/AMD64 server readiness as JSON"
 	@echo "  test-server  Run server readiness tests without a live Docker engine"
 	@echo "  monitor-watch [INTERVAL=60] [COUNT=0] [KEEP=1440]  Record health and resource samples"
 	@echo "  monitor-history [LIMIT=20]  Show newest samples first"

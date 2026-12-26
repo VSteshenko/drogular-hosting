@@ -16,6 +16,7 @@ case "${1:-build}" in
     *) exit 2 ;;
 esac
 test "$(git -C "$repo" rev-parse --verify "$revision^{commit}")" = "$revision"
+native=$(python3 -B scripts/registry.py platform)
 epoch=$(git -C "$repo" show -s --format=%ct "$revision")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -27,12 +28,13 @@ test "$(grep -c '^FROM ubuntu:24.04 AS ' "$file")" = 2
 sed "s|^FROM ubuntu:24.04 AS |FROM $base AS |" "$file" > "$work/Dockerfile"
 
 build() {
-    docker buildx build "$@" --target "$target" --provenance=false \
+    docker buildx build "$@" --platform "$native" --target "$target" --provenance=false \
         --output type=docker,rewrite-timestamp=true --iidfile "$work/id" \
         --build-arg "SOURCE_DATE_EPOCH=$epoch" \
         --label "org.opencontainers.image.revision=$revision" \
         --label "org.opencontainers.image.base.digest=${base#*@}" \
         -f "$work/Dockerfile" "$work/src"
+    test "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$(cat "$work/id")")" = "$native"
     docker run --rm --network none "$(cat "$work/id")" test -r "$probe"
 }
 build

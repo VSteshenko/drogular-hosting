@@ -1,4 +1,4 @@
-"""Read-only readiness checks for the Linux ARM64 multi-site stack."""
+"""Read-only readiness checks for the Linux multi-site stack."""
 import errno
 import json
 import os
@@ -9,6 +9,8 @@ import shutil
 import socket
 import subprocess
 import sys
+
+from registry import PLATFORMS, linux_platform
 
 ROOT = Path(__file__).resolve().parents[1]
 PORTS = {80: 8081, 443: 8443}
@@ -41,10 +43,6 @@ def run(*args, include_help=False):
         return None, "failed"
     output = result.stdout + (result.stderr if include_help else b"")
     return output.decode(errors="replace").strip(), None
-
-
-def arch(value):
-    return {"aarch64": "arm64", "x86_64": "amd64"}.get(value, value)
 
 
 def memory_mib():
@@ -138,9 +136,10 @@ def report():
         add(name, "pass" if ok else "fail", value, action)
 
     system = platform.system()
-    cpu = arch(platform.machine())
+    native = linux_platform(platform.machine())
+    cpu = native.split("/")[1]
     check("os", system == "Linux", system, "Run on the target Linux host.")
-    check("architecture", cpu == "arm64", cpu, "Use an ARM64 host for the current release.")
+    check("architecture", native in PLATFORMS, cpu, "Use an ARM64 or AMD64 host.")
     count = os.cpu_count()
     add("cpus", "pass" if count else "warn", count, "Check CPU availability.")
     make, error = run("make", "--version")
@@ -163,8 +162,9 @@ def report():
     check("docker", local, error or ("local" if local else "non-local or unknown endpoint"),
           "Check Docker installation, daemon access and the local Unix socket context.")
     engine = engine if engine and re.fullmatch(r"\w+/[\w-]+", engine) else "unknown"
-    check("engine_platform", engine in ("linux/arm64", "linux/aarch64"), engine,
-          "Select a Linux ARM64 Docker engine.")
+    engine_platform = linux_platform(engine.split("/")[1]) if engine.startswith("linux/") else None
+    check("engine_platform", native in PLATFORMS and engine_platform == native, engine,
+          "Select a Linux Docker engine matching the native ARM64 or AMD64 host.")
     compatible, compose = compose_status()
     check("compose", compatible, compose,
           "Check Compose installation, up --wait and multi-site !reset / !override support.")
