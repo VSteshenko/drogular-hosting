@@ -76,7 +76,10 @@ jobs:
           set -euo pipefail
           test "$(python3 -B scripts/registry.py platform)" = "linux/$DELIVERY_ARCH"
           # A fresh runner can accept jobs while systemd is still starting.
-          state=$(timeout 60 systemctl is-system-running --wait || true)
+          state=$(timeout 300 systemctl is-system-running --wait || true)
+          if [[ -z "$state" || "$state" == starting || "$state" == initializing ]]; then
+            systemctl list-jobs --no-legend --no-pager | head -20 | sed 's/^/::warning::Pending systemd job /' || true
+          fi
           echo "Runner systemd state: $state"
           files=$(git status --porcelain --untracked-files=all)
           containers=$(docker ps -aq --no-trunc | sort)
