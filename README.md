@@ -1,6 +1,6 @@
 # drogular-hosting
 
-## 0.6.0 · Linux server deployment (in development)
+## 0.6.0 · Linux server deployment
 
 Run Drogular Website alone or host multiple applications behind one
 Nginx instance. Each site has its own Docker network and resource limits.
@@ -38,7 +38,8 @@ checks Nginx only. Compose waits for the application's internal
 
 Run from the hosting checkout on the intended host with GNU Make and
 Python 3.9+ already installed. No Website checkout or Python packages
-are needed. See the [0.6 plan](docs/0.6.0.md) for the remaining work.
+are needed. See the [operator guide](docs/operations.md), the
+[release checklist](docs/0.6.0.md) and [release notes](releases/v0.6.0.md).
 
 ```sh
 make server-check
@@ -147,12 +148,11 @@ with Compose. Run on a trusted Linux systemd host as the operator who
 owns the private directories described above. Keep ports 80 and 443
 free. The server commands select the server layout automatically. Set
 the same absolute `SERVER_ROOT` on all commands if staging outside `/`.
-The commands below use the ARM64-only v0.5.0 example. On AMD64 use a
-release with a verified `linux/amd64` pair in `release.json`.
+Use the commands below once the v0.6.0 release assets are available.
 
 ```sh
-make server-plan VERSION=v0.5.0
-make server-up VERSION=v0.5.0
+make server-plan VERSION=v0.6.0
+make server-up VERSION=v0.6.0
 make server-status
 ```
 
@@ -170,7 +170,7 @@ make server-status
    rejected digests, a pre-existing Compose project or another installed
    version block the first installation. No application build is needed.
 3. **Activate.** Under the deployment lock, install the source tree into
-   `/opt/drogular-hosting/releases/v0.5.0`, write missing site pins and
+   `/opt/drogular-hosting/releases/v0.6.0`, write missing site pins and
    generate routes and TLS. Validate Compose and Nginx, start the services
    and check health, running image references and HTTPS. Success records
    the release in `/var/lib/drogular-hosting/bootstrap.json` and creates
@@ -184,7 +184,7 @@ make server-status
 
 For trusted local assets, pass `RELEASE_DIR=/absolute/path` to both plan
 and up. That directory must contain `release.json`,
-`drogular-hosting-v0.5.0.tar.gz` and `drogular-hosting-v0.5.0.tar.gz.sha256`
+`drogular-hosting-v0.6.0.tar.gz` and `drogular-hosting-v0.6.0.tar.gz.sha256`
 for this example. The checksum detects corruption. It cannot authenticate
 the publisher. Only install releases from trusted sources. Docker still
 needs registry access. Authenticate to GHCR if the packages require it.
@@ -596,7 +596,13 @@ Main pushes exercise systemd recovery on both platforms. A failure on
 either runner blocks index assembly, publication and scheduled proposals.
 Builds and tests use read-only repository permissions.
 
-Run the same pipeline locally with `make ci`. To test a different Website
+On pushes, each native job transfers a synthetic Restic repository and
+its tested image bundle to a clean runner of the same architecture.
+Recovery verifies the hosting commit in the export, container image IDs,
+secret replacement, HTTPS and repeat startup before index assembly.
+
+Run the core suite locally with `make ci`, then `make verify-multisite`,
+`make test-registry` and `make test-updates`. To test a different Website
 revision, fetch it in the Website checkout first. From the hosting root:
 
 ```sh
@@ -1115,8 +1121,8 @@ the staging stack. Use `ENV=production` for the production stack.
 | `make server-services-status` | Report managed unit states as JSON. |
 | `make server-services-uninstall` | Stop and remove managed units. |
 | `make test-services` | Test unit management and scheduled jobs. |
-| `make server-plan VERSION=v0.5.0` | Preview a verified release installation. |
-| `make server-up VERSION=v0.5.0` | Bootstrap the server or verify the same installation. |
+| `make server-plan VERSION=v0.6.0` | Preview a verified release installation. |
+| `make server-up VERSION=v0.6.0` | Bootstrap the server or verify the same installation. |
 | `make server-status` | Report the active hosting release and service health. |
 | `make test-server` | Run isolated readiness, layout and bootstrap tests. |
 | `make test-bootstrap` | Exercise the published v0.5.0 release with Docker. |

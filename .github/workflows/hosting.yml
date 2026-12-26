@@ -103,7 +103,10 @@ jobs:
         if: github.event_name == 'schedule'
         run: make pin-website
       - name: Build and test both applications
-        run: make ci
+        run: |
+          make ci
+          make verify-multisite
+          make test-registry
       - name: Test native registry installation, per-site updates and rollback
         run: make test-updates
       - name: Verify systemd startup, monitor recovery and Docker restart on native Linux
@@ -165,6 +168,18 @@ jobs:
             and .memory.total_bytes > 0 and .uptime_seconds > 0
             and .systemd["drogular-monitor.service"].LoadState == "loaded"' "$RUNNER_TEMP/host-history.json"
           make server-health
+      - run: sudo apt-get update -qq && sudo apt-get install -y restic
+      - run: make test-offsite
+      - name: Capture the disposable candidate deployment
+        run: python3 -B tests/disaster.py capture --candidate
+      - name: Retain the synthetic backup
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: synthetic-dr-repository-${{ matrix.arch }}-${{ github.sha }}
+          path: /dev/shm/drogular-dr-fixture
+          if-no-files-found: error
+          retention-days: 1
       - name: Retain the tested native bundle
         if: github.event_name == 'push'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -179,8 +194,43 @@ jobs:
           compression-level: 0
           retention-days: 14
 
+  recover:
+    needs: verify
+    if: github.event_name == 'push'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+          - arch: amd64
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y restic
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: synthetic-dr-repository-${{ matrix.arch }}-${{ github.sha }}
+          path: /dev/shm/drogular-dr-fixture
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: hosting-linux-${{ matrix.arch }}-${{ github.sha }}
+          path: dist/images
+      - name: Load the matching tested bundle
+        run: |
+          cd dist/images
+          sha256sum -c SHA256SUMS
+          cmp website.lock ../../website.lock
+          docker load -i images.tar.gz
+      - name: Recover into a fresh VM and verify data, images, secrets and HTTPS
+        run: python3 -B tests/disaster.py recover --candidate
+
   indexes:
-    needs: [resolve, verify]
+    needs: [resolve, verify, recover]
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 20

@@ -1,13 +1,13 @@
 # Changelog
 
-## Unreleased · 0.6
+## 0.6.0
 
 - Build and test Website and Mini Store natively on Linux ARM64 and AMD64.
   Publish shared GHCR indexes and select platform-specific release pins
   during installation and updates. Preserve ARM64-only release support.
 - Add optional [encrypted network backups and disaster recovery](docs/disaster-recovery.md)
   with Restic, verified readback, 14-copy retention, staged configuration
-  and data recovery, and a two-runner ARM64 rehearsal.
+  and data recovery, and clean-runner recovery tests on both architectures.
 - Add per-site Compose secret files, hidden input, atomic rotation and
   validation with `make secret-set` and `make secrets-check`. Suppress
   site logs for declared secret mounts and keep contents out of snapshots.
@@ -40,11 +40,11 @@
   the default.
 - Test server initialization, restore isolation and persistence of TLS
   certificates and monitoring history across stack recreation.
-- Inspect Linux ARM64 host readiness with `make server-check`. Report
+- Inspect Linux ARM64 and AMD64 host readiness with `make server-check`. Report
   Docker and Compose compatibility, system tools, capacity and loopback
   port conflicts as JSON. Recognize an existing multi-site proxy.
 - Run isolated readiness tests with `make test-server` and repeat the
-  live check on the Linux ARM64 CI runner.
+  live check on both native Linux runners.
 
 ## 0.5.0
 

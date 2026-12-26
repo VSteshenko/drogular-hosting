@@ -14,11 +14,14 @@ from layout import ServerLayout
 from sites import ROOT
 
 
-def drill(phase, mount, work):
+def drill(phase, mount, work, candidate):
     layout = ServerLayout(work / "server")
     layout.initialize()
     os.environ.update(SERVER_ROOT=str(layout.base), LAYOUT="server", SITES_DIR=str(layout.sites),
                       MULTI_DIR=str(layout.state), BOOTSTRAP_TEST="1", VERSION="v0.5.0")
+    options = ["multi_project=" + bootstrap.project(layout, True),
+               "multi_extra=-f tests/compose.https.yaml"] if candidate else []
+    fixture = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT) if candidate else b"recovery fixture"
     password = work / "password"
     password.write_text("public-fixture-only-never-use-in-production")
     password.chmod(0o600)
@@ -28,7 +31,7 @@ def drill(phase, mount, work):
     config.chmod(0o600)
 
     def make(action, *args, data=None):
-        return subprocess.check_output(["make", "-s", "--no-print-directory", action, *args],
+        return subprocess.check_output(["make", "-s", "--no-print-directory", action, *options, *args],
                                        cwd=ROOT, input=data)
 
     if phase == "capture":
@@ -37,7 +40,7 @@ def drill(phase, mount, work):
         make("secret-set", "SITE=website", "KEY=TEST_TOKEN_FILE", data=b"old-test-token")
         export = layout.state / "volumes/export"
         export.mkdir()
-        (export / "example.txt").write_text("recovery fixture")
+        (export / "example.txt").write_bytes(fixture)
         offsite.main("offsite-init", [])
     else:
         snapshot, = offsite.main("offsite-list", [])
@@ -47,28 +50,51 @@ def drill(phase, mount, work):
         backup = "BACKUP=" + report["backup"]
         assert "old-test-token" not in Path(report["backup"]).read_text()
         plan = json.loads(make("restore-plan", backup))
-        assert plan["changes"] == {"sites/website.json": "replace", "deployments/website.json": "add",
-                                    "deployments/mini-store.json": "add"}
+        expected = {"sites/website.json": "replace"}
+        if not candidate:
+            expected.update({"deployments/website.json": "add", "deployments/mini-store.json": "add"})
+        assert plan["changes"] == expected
         make("restore", backup, "CONFIRM=" + plan["confirm"])
         offsite.main("dr-data", [])
-        assert (layout.state / "volumes/export/example.txt").read_text() == "recovery fixture"
+        assert (layout.state / "volumes/export/example.txt").read_bytes() == fixture
         assert not any((layout.config / "secrets").iterdir())
         make("secret-set", "SITE=website", "KEY=TEST_TOKEN_FILE", data=b"new-test-token")
         make("secrets-check")
         assert not (layout.state / "tls/key.pem").exists()
 
-    compose = bootstrap.compose(layout, layout.code / "current", True)
+    compose = bootstrap.compose(layout, ROOT if candidate else layout.code / "current", True)
     try:
-        result = json.loads(make("server-up"))
-        assert result["healthy"]
+        if candidate:
+            # The release has no GHCR pins yet. Check the native bundle directly.
+            def running():
+                make("multi-up")
+                make("monitor")
+                ids = subprocess.check_output([*compose, "ps", "-q"]).splitlines()
+                assert len(ids) == 3
+                return sorted(ids), (layout.state / "tls/cert.pem").read_bytes()
+
+            first = running()
+            assert first == running()
+            services = {"website", "mini-store"}
+            for line in (ROOT / "dist/images/images.txt").read_text().splitlines():
+                tag, image, platform = line.split()
+                service = tag.split(":")[0].removeprefix("drogular-")
+                services.remove(service)
+                container = subprocess.check_output([*compose, "ps", "-q", service], text=True).strip()
+                actual = subprocess.check_output(["docker", "inspect", "-f", "{{.Image}}", container], text=True)
+                assert actual.strip() == image, (service, platform)
+            assert not services
+        else:
+            assert json.loads(make("server-up"))["healthy"]
         if phase == "capture":
             print(json.dumps(offsite.main("offsite-backup", [])))
         else:
             subprocess.run([*compose, "exec", "-T", "website", "sh", "-ec",
                             'test "$(cat "$TEST_TOKEN_FILE")" = new-test-token'], check=True)
-            print(json.dumps(offsite.main("dr-verify", compose), indent=2))
+            if not candidate:
+                print(json.dumps(offsite.main("dr-verify", compose), indent=2))
     finally:
-        if (layout.code / "current").is_symlink():
+        if (candidate and (layout.state / "compose.json").exists()) or (layout.code / "current").is_symlink():
             subprocess.run([*compose, "down"], check=True)
 
 
@@ -76,12 +102,15 @@ if __name__ == "__main__":
     os.umask(0o077)
     for name in ("WEBSITE_IMAGE", "MINISTORE_IMAGE", "NGINX_IMAGE"):
         os.environ.pop(name, None)
+    candidate = "--candidate" in sys.argv
+    if candidate:
+        sys.argv.remove("--candidate")
     if len(sys.argv) == 1:
         with tempfile.TemporaryDirectory() as disk, patch.object(Path, "is_mount", return_value=True):
             for phase in ("capture", "recover"):
                 with tempfile.TemporaryDirectory() as work:
-                    drill(phase, Path(disk), Path(work))
+                    drill(phase, Path(disk), Path(work), candidate)
     else:
         assert sys.argv[1] in ("capture", "recover")
         with tempfile.TemporaryDirectory() as work:
-            drill(sys.argv[1], Path("/dev/shm"), Path(work))
+            drill(sys.argv[1], Path("/dev/shm"), Path(work), candidate)

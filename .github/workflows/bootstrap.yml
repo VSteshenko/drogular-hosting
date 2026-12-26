@@ -6,6 +6,7 @@ on:
     paths:
       - scripts/bootstrap.py
       - tests/bootstrap.sh
+      - releases/v*.md
       - .github/workflows/bootstrap.yml
   workflow_dispatch:
 
