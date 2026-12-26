@@ -25,7 +25,10 @@ jobs:
         run: |
           set -euo pipefail
           # Like Hosting CI, allow a freshly started runner to finish booting.
-          state=$(timeout 60 systemctl is-system-running --wait || true)
+          state=$(timeout 300 systemctl is-system-running --wait || true)
+          if [[ -z "$state" || "$state" == starting || "$state" == initializing ]]; then
+            systemctl list-jobs --no-legend --no-pager | head -20 | sed 's/^/::warning::Pending systemd job /' || true
+          fi
           echo "Runner systemd state: $state"
           if ! make server-check LAYOUT=server | tee "$RUNNER_TEMP/readiness.json"; then
             jq -r '.checks | to_entries[] | select(.value.status == "fail") | "::error::Failed readiness check: " + .key + " " + (.value.value | tostring)' "$RUNNER_TEMP/readiness.json"

@@ -11,6 +11,7 @@ on:
       - scripts/restore.py
       - tests/offsite.py
       - tests/disaster.py
+      - releases/v*.md
 
 permissions:
   contents: read
