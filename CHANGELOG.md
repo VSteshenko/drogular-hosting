@@ -2,6 +2,9 @@
 
 ## Unreleased · 0.6
 
+- Add optional [encrypted network backups and disaster recovery](docs/disaster-recovery.md)
+  with Restic, verified readback, 14-copy retention, staged configuration
+  and data recovery, and a two-runner ARM64 rehearsal.
 - Add per-site Compose secret files, hidden input, atomic rotation and
   validation with `make secret-set` and `make secrets-check`. Suppress
   site logs for declared secret mounts and keep contents out of snapshots.

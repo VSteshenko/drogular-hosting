@@ -985,6 +985,25 @@ If a deployment holds the lock or a capture fails, the scheduler reports
 the failure on stderr and retries at the next interval. A bounded run
 exits nonzero if any attempt failed, even after a later success.
 
+#### Encrypted off-host backups and disaster recovery
+
+Use a separately mounted network disk and Restic to retain the latest
+14 verified copies. Follow the [setup and recovery runbook](docs/disaster-recovery.md)
+to create private settings, escrow the key and prepare consistent data
+exports. With offsite.json configured, the existing backup timer also
+publishes the local snapshot. The local retention limit stays independent.
+
+```sh
+make offsite-backup LAYOUT=server
+make offsite-list LAYOUT=server
+make offsite-check LAYOUT=server
+```
+
+`dr-fetch` stages a verified snapshot for the existing restore-plan workflow.
+`dr-data` recovers an optional export into an absent destination. `dr-verify`
+checks recovery and reports snapshot age and elapsed recovery time.
+Run `make test-offsite` and `make test-dr` with synthetic fixtures.
+
 #### Restore a configuration snapshot
 
 Use a trusted manual or automatic snapshot outside the destination directories.

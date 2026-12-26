@@ -54,6 +54,8 @@ site_targets := site-list site-up site-down site-restart site-status site-logs
 .PHONY: website-image verify-website build-website help up down restart status logs validate test test-integration
 
 help:
+	@echo "  offsite-init / offsite-backup / offsite-list / offsite-check  Encrypted network backups"
+	@echo "  dr-fetch / dr-data / dr-verify SNAPSHOT=<id>  Stage, recover and verify"
 	@echo "  secret-set SITE=name KEY=NAME_FILE  Store or rotate a declared secret from stdin"
 	@echo "  secrets-check  Validate all declared secret sources"
 	@echo "  monitor-dashboard [INTERVAL=5] [COUNT=1]  Live local or server terminal dashboard"
@@ -263,6 +265,17 @@ update-check:
 
 test-updates: update-check package-images
 	sh tests/registry.sh updates
+
+offsite_targets := offsite-init offsite-backup offsite-list offsite-check dr-fetch dr-data dr-verify
+.PHONY: $(offsite_targets) test-offsite test-dr
+$(offsite_targets):
+	@python3 -B scripts/offsite.py $@ $(multi)
+
+test-dr:
+	python3 -B tests/disaster.py
+
+test-offsite:
+	python3 -B tests/offsite.py
 
 .PHONY: secret-set secrets-check
 secret-set secrets-check:

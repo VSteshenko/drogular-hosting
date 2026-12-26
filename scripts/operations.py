@@ -239,7 +239,7 @@ def rotate(folder, current, keep):
     return removed
 
 
-def backup_watch(output, sites, destination):
+def backup_watch(output, sites, destination, layout=None):
     interval = number("INTERVAL", 86400, 1, 604800)
     count = number("COUNT", 0, 0, 1000000)
     keep = number("KEEP", 7, 1, 10000)
@@ -257,8 +257,14 @@ def backup_watch(output, sites, destination):
             try:
                 path = backup(output, sites, folder, automatic=True)
                 verify(path)
-                removed = rotate(folder, path, keep)
-                print(json.dumps({"backup": str(path), "removed": removed}), flush=True)
+                report = {"backup": str(path), "removed": rotate(folder, path, keep)}
+                settings = (layout.config if layout else output) / "offsite.json"
+                if settings.exists() or settings.is_symlink():
+                    from offsite import Repository
+                    repo = Repository(settings)
+                    with repo.locked():
+                        report["offsite"] = repo.publish(output, path)
+                print(json.dumps(report), flush=True)
             except (OSError, ValueError, KeyError, TypeError) as error:
                 failed = True
                 print(f"Backup cycle failed: {error}", file=sys.stderr, flush=True)
@@ -297,7 +303,7 @@ def main(action, compose):
     if action == "monitor":
         return monitor(compose, output, load(sites))
     if action == "backup-watch":
-        return backup_watch(output, sites, backups)
+        return backup_watch(output, sites, backups, layout)
     if action == "backup":
         print(backup(output, sites, backups))
         return 0
