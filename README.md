@@ -519,6 +519,51 @@ These commands reject `LAYOUT=server`. Live activation awaits server TLS
 integration. Run `make test-ingress-nginx` for the Docker regression suite
 on dynamically allocated loopback ports.
 
+### Rehearse ACME issuance and renewal (0.7 development)
+
+Use a local checkout with the same prerequisites and domain mapping as the
+Nginx rehearsal. Docker pulls pinned multi-platform images for Pebble, lego
+and curl on first use. Stop any previous preview with `make ingress-disable`
+before starting. This removes its disposable account and keys.
+
+```sh
+make tls-issue
+make tls-status
+make tls-renew
+make tls-renew FORCE=1
+make ingress-status
+make ingress-disable
+```
+
+- `tls-issue` starts the challenge-only proxy and a disposable Pebble CA.
+  An internal Docker network gives Nginx the mapped names as aliases.
+  Lego writes HTTP-01 tokens into a shared webroot. Pebble validates them
+  over port 9081. Only this rehearsal accepts that port in the Host header.
+  No public DNS records or CA accounts are required. The ACME directory is
+  fixed to Pebble. These certificates are for local testing only.
+- `tls-status` verifies the leaf served for each hostname and prints the
+  serial, UTC expiry and renewal flag. To use the curl examples above,
+  replace each CA file with
+  `.drogular-ingress-preview/current/tls/public/root.pem`.
+- `tls-renew` requests replacements when 30 days or less remain.
+  `FORCE=1` exercises renewal immediately. Issuance validates hostname,
+  chain, remaining lifetime and key match before switching the certificate
+  directory. Nginx checks and reloads the config. The client then verifies
+  the served certificates and routes. A failed switch triggers rollback
+  and verification. An unavailable CA leaves the deployed bundle in place.
+- The private preview directory holds the lego account and client cache
+  separately from read-only Nginx mounts. Never copy this state to a VPS.
+  A stopped or recreated Pebble process loses its CA state. After a CA
+  restart or mapping change, disable the rehearsal and issue afresh.
+- `make tls-timer-plan` prints Linux systemd user unit files for a local
+  rehearsal. The timer checks at 03:00 and 15:00 local time with up to 15
+  minutes of jitter. It is not installed or enabled automatically. The
+  existing server TLS timer continues to handle local certificates.
+- `make test-acme` uses temporary ports and an isolated project. It includes
+  renewal, failure injection, stopping Pebble and checking continued HTTPS.
+  A wrong-host verification diagnostic and failed CA lookup are expected
+  in this test. Check the final test result.
+
 ### Site secrets
 
 The bundled sites need no application credentials. Mini Store uses two

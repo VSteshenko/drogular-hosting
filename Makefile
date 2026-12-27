@@ -69,6 +69,8 @@ help:
 	@echo "  server-layout / server-init  Preview or create server paths under SERVER_ROOT (default /)"
 	@echo "  LAYOUT=server  Use initialized server paths for multi-site commands"
 	@echo "  server-check  Report Linux ARM64/AMD64 server readiness as JSON"
+	@echo "  tls-issue / tls-status / tls-renew  Manage local Pebble certificates"
+	@echo "  tls-timer-plan / test-acme  Preview user timer or test local ACME in Docker"
 	@echo "  ingress-challenge / ingress-enable  Rehearse HTTP-01 or HTTPS on loopback"
 	@echo "  ingress-status / ingress-disable  Verify or stop the local preview"
 	@echo "  test-ingress-nginx  Exercise isolated routing and rollback in Docker"
@@ -171,7 +173,7 @@ build-multisite: build-website
 verify-multisite: verify-website
 	sh scripts/build-website.sh verify mini-store
 
-test-release: test-integration test-https test-multisite test-ingress-nginx
+test-release: test-integration test-https test-multisite test-ingress-nginx test-acme
 
 .PHONY: server-layout server-init layout-check multi-existing
 server-layout server-init:
@@ -247,8 +249,11 @@ test-server:
 	python3 -B tests/layout.py
 	python3 -B tests/bootstrap.py
 
-preview_targets := ingress-enable ingress-challenge ingress-status ingress-disable
-.PHONY: $(preview_targets) test-ingress-nginx
+preview_targets := tls-timer-plan tls-issue tls-renew tls-status ingress-enable ingress-challenge ingress-status ingress-disable
+.PHONY: $(preview_targets) test-ingress-nginx test-acme
+test-acme:
+	python3 -B tests/ingress_acme.py
+
 test-ingress-nginx:
 	python3 -B tests/ingress_nginx.py
 

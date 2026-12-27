@@ -22,8 +22,10 @@ def ports(address=None, *, ephemeral=False):
         f'      - "{host}:{port}:{target}"\n' for host, port, target in bindings)
 
 
-def routes(catalog, domains, certified):
+def routes(catalog, domains, certified, *, pebble=False):
     # Inputs have passed sites.load and ingress.mappings.
+    prefix = "public/" if pebble else ""
+    http_port = f"(:80|:{HTTP})?" if pebble else "(:80)?"
     blocks = [f"""server {{
     listen {HTTP} default_server;
     return 404;
@@ -42,7 +44,7 @@ server {{
         blocks.append(f"""server {{
     listen {HTTP};
     server_name {host};
-    if ($http_host !~* ^{pattern}(:80)?$) {{ return 400; }}
+    if ($http_host !~* ^{pattern}{http_port}$) {{ return 400; }}
     location ~ ^/[.]well-known/acme-challenge/[A-Za-z0-9_-]+$ {{
         root /etc/nginx/sites/acme;
         default_type text/plain;
@@ -59,8 +61,8 @@ server {{
         blocks.append(f"""server {{
     listen {HTTPS} ssl;
     server_name {host};
-    ssl_certificate /etc/nginx/tls/{name}/cert.pem;
-    ssl_certificate_key /etc/nginx/tls/{name}/key.pem;
+    ssl_certificate /etc/nginx/tls/{prefix}{name}/cert.pem;
+    ssl_certificate_key /etc/nginx/tls/{prefix}{name}/key.pem;
     if ($ssl_server_name !~* ^{pattern}$) {{ return 421; }}
     if ($http_host !~* ^{pattern}(:443)?$) {{ return 421; }}
     set $backend {name}:{site['port']};

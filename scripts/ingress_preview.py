@@ -1,4 +1,5 @@
 """Rehearse public routing in an isolated loopback-only Compose project."""
+from contextlib import contextmanager
 import fcntl
 import json
 import os
@@ -16,10 +17,14 @@ from sites import ROOT
 
 def compose(stage, *args, capture=False):
     env = dict(os.environ, MULTI_DIR=str(stage))
+    extra = []
+    if (stage / "pebble").is_dir():
+        env.update(ACME_UID=str(os.getuid()), ACME_GID=str(os.getgid()))
+        extra = ["-f", "compose.acme.yaml"]
     return subprocess.run(["docker", "compose", "-p", stage.parent.name.lstrip("."),
                            "--env-file", ".env.production.example",
                            "-f", "compose.multisite.yaml", "-f", stage / "compose.json",
-                           "-f", stage / "ports.yaml", *args],
+                           "-f", stage / "ports.yaml", *extra, *args],
                           cwd=ROOT, env=env, check=True, text=True,
                           stdout=subprocess.PIPE if capture else None).stdout
 
@@ -38,21 +43,35 @@ def certificate(directory, host):
         (directory / file).chmod(0o644)
 
 
-def stage_config(stage, catalog, domains, certified):
+def stage_config(stage, catalog, domains, certified, acme=False):
     sites.render(catalog, stage, ROOT / ".multisite/secrets")
     subprocess.run(["sh", "scripts/local-tls.sh", "multisite"], cwd=ROOT, check=True,
                    env=dict(os.environ, MULTI_DIR=str(stage)))
     config = stage / "compose.json"
     data = json.loads(config.read_text())
-    for name in certified:
-        certificate(stage / "tls" / name, domains[name])
+    if acme:
+        certificate(stage / "pebble", "pebble")
+        (stage / "pebble/key.pem").chmod(0o600)
+        (stage / "pebble/pebble.json").write_text(json.dumps({"pebble": {
+            "listenAddress": "0.0.0.0:14000", "managementListenAddress": "0.0.0.0:15000",
+            "certificate": "/config/cert.pem", "privateKey": "/config/key.pem",
+            "httpPort": ingress_nginx.HTTP, "tlsPort": ingress_nginx.HTTPS}}))
+        (stage / "lego").mkdir(mode=0o700)
+        networks = data["services"]["nginx"]["networks"]
+        data["services"]["nginx"]["networks"] = {**dict.fromkeys(networks),
+                                                   "acme": {"aliases": list(domains.values())}}
+    for name in (domains if acme else certified):
+        if not acme:
+            certificate(stage / "tls" / name, domains[name])
         if catalog[name].get("target") == "mini-store":
             env = data["services"][name]["environment"]
             env["MINISTORE_DEMO_PUBLIC_ORIGIN"] = "https://" + domains[name]
     config.write_text(json.dumps(data, indent=2))
     (stage / "ports.yaml").write_text(ingress_nginx.ports())
+    if acme:
+        shutil.copyfile(stage / "nginx/hosts.conf", stage / "local.conf")
     with (stage / "nginx/hosts.conf").open("a") as out:
-        out.write(ingress_nginx.routes(catalog, domains, certified))
+        out.write(ingress_nginx.routes(catalog, domains, certified, pebble=acme))
     challenge = stage / "nginx/acme/.well-known/acme-challenge"
     challenge.mkdir(parents=True)
     for folder in (challenge, challenge.parent, challenge.parent.parent):
@@ -85,6 +104,8 @@ def verify(stage):
             raise ValueError(f"{host}: challenge failed")
         if route["tls"]:
             cert = stage / "tls" / name / "cert.pem"
+            if (stage / "pebble").exists():
+                cert = stage / "tls/public/root.pem"
             request(stage, host, route["path"], cert, "-f", "-o", os.devnull)
             redirect = request(stage, host, "/", None, "-o", os.devnull, "-w", "%{http_code} %{redirect_url}")
             if redirect != f"308 https://{host}/":
@@ -116,14 +137,16 @@ def active(root):
     return stage
 
 
-def enable(root, catalog, domains, certified):
+def enable(root, catalog, domains, certified, acme=False):
     if not domains:
         raise ValueError("No domains mapped. Use ingress-disable to stop the preview.")
     current = root / "current"
     previous = active(root)
+    if previous and (previous / "pebble").exists():
+        raise ValueError("Stop the ACME rehearsal with ingress-disable first")
     stage = Path(tempfile.mkdtemp(dir=root, prefix="candidate-"))
     try:
-        stage_config(stage, catalog, domains, certified)
+        stage_config(stage, catalog, domains, certified, acme)
         try:
             start(stage)
             pending = root / "pending"
@@ -152,15 +175,25 @@ def disable(root):
         shutil.rmtree(stage)
 
 
-def main(action):
-    if os.getenv("LAYOUT", "local") != "local":
-        raise ValueError("Preview requires LAYOUT=local. Server activation is disabled.")
-    root = ROOT / ".drogular-ingress-preview"
+@contextmanager
+def locked(root):
     root.mkdir(exist_ok=True, mode=0o700)
     if root.is_symlink() or root.stat().st_mode & 0o077:
         raise ValueError("Expected a private preview directory")
     with (root / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
+def main(action):
+    if os.getenv("LAYOUT", "local") != "local":
+        raise ValueError("Preview requires LAYOUT=local. Server activation is disabled.")
+    root = ROOT / ".drogular-ingress-preview"
+    if action == "tls-timer-plan":
+        from ingress_acme import timer_plan
+        print(json.dumps(timer_plan(ROOT), indent=2))
+        return
+    with locked(root):
         if action == "ingress-disable":
             disable(root)
         elif action == "ingress-status":
@@ -171,6 +204,9 @@ def main(action):
                 print((stage / "probes.json").read_text())
             else:
                 print("Preview disabled")
+        elif action.startswith("tls-"):
+            import ingress_acme
+            ingress_acme.manage(root, action)
         elif action in ("ingress-enable", "ingress-challenge"):
             catalog = sites.load(Path(os.getenv("SITES_DIR", ROOT / "sites")))
             domains = ingress.mappings(ROOT / "ingress.json", catalog)
@@ -183,5 +219,5 @@ def main(action):
 if __name__ == "__main__":
     try:
         main(sys.argv[1])
-    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
         sys.exit(str(error))

@@ -1,0 +1,32 @@
+# Local ACME rehearsal only. No CA or management ports published on the host.
+services:
+  pebble:
+    image: ghcr.io/letsencrypt/pebble@sha256:d9080f68f6cb6af8d82134ab26de0aaaf312ac9cba42aecc6d3aede6cb63007b
+    command: ["-config", "/config/pebble.json", "-dnsserver", "127.0.0.11:53"]
+    environment:
+      PEBBLE_VA_NOSLEEP: "1"
+      PEBBLE_WFE_NONCEREJECT: "0"
+      PEBBLE_AUTHZREUSE: "0"
+    volumes:
+      - ${MULTI_DIR}/pebble:/config:ro
+    networks: [acme]
+  issuer:
+    profiles: [tools]
+    image: goacme/lego@sha256:cc00bd4b40d0b167f816840dc315232fec6f6c25a673f275993383a7fd1020af
+    user: "${ACME_UID}:${ACME_GID}"
+    environment:
+      LEGO_CA_CERTIFICATES: /trust.pem
+    volumes:
+      - ${MULTI_DIR}/pebble/cert.pem:/trust.pem:ro
+      - ${MULTI_DIR}/lego:/state
+      - ${MULTI_DIR}/nginx/acme:/webroot
+    networks: [acme]
+  root-fetch:
+    profiles: [tools]
+    image: curlimages/curl@sha256:9a1ed35addb45476afa911696297f8e115993df459278ed036182dd2cd22b67b
+    volumes:
+      - ${MULTI_DIR}/pebble/cert.pem:/trust.pem:ro
+    networks: [acme]
+networks:
+  acme:
+    internal: true
