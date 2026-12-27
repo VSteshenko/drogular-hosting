@@ -481,6 +481,44 @@ External reachability stays unverified. During rollout allow inbound TCP
 both ports to the bind address. After activation verify the HTTP challenge
 and HTTPS route from a separate network before moving live traffic.
 
+### Rehearse public Nginx routing locally (0.7 development)
+
+Use the local `ingress.json` above, the two application images from
+`make build-multisite`, Docker Compose, curl and OpenSSL. The separate
+`drogular-ingress-preview` project binds only IPv4 loopback. Keep ports
+18080 and 18443 free. No DNS changes or trusted certificates are needed.
+
+```sh
+make ingress-challenge
+curl --noproxy '*' --connect-to drogular.org:80:127.0.0.1:18080 \
+  http://drogular.org/.well-known/acme-challenge/preview-token
+make ingress-enable
+make ingress-status
+curl --noproxy '*' --connect-to drogular.org:443:127.0.0.1:18443 \
+  --cacert .drogular-ingress-preview/current/tls/website/cert.pem \
+  https://drogular.org/
+curl --noproxy '*' --connect-to store.drogular.org:443:127.0.0.1:18443 \
+  --cacert .drogular-ingress-preview/current/tls/mini-store/cert.pem \
+  https://store.drogular.org/demo
+make ingress-disable
+```
+
+The challenge rehearsal serves a sample token and rejects application
+requests. HTTPS mode generates a two-day test certificate per mapped site
+and sets the mapped Mini Store origin. Curl keeps the canonical Host and
+SNI while connecting to the local ports. Do not install the test keys or
+certificates on a server. The local virtual hosts use separate dynamic
+loopback ports shown by `ingress-status`.
+
+Edit the mapping and repeat `ingress-enable` to rehearse removal or addition.
+This may recreate preview containers and interrupt demo sessions. Compose
+and Nginx validate the candidate first. Failed startup or route checks
+trigger an attempt to restart and recheck the previous configuration.
+Use `ingress-disable` to remove the entire preview and its generated keys.
+These commands reject `LAYOUT=server`. Live activation awaits server TLS
+integration. Run `make test-ingress-nginx` for the Docker regression suite
+on dynamically allocated loopback ports.
+
 ### Site secrets
 
 The bundled sites need no application credentials. Mini Store uses two

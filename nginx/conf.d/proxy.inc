@@ -8,6 +8,8 @@
     proxy_set_header X-Real-IP $remote_addr;
     proxy_set_header X-Forwarded-For $remote_addr;
     proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Host "";
+    proxy_set_header X-Forwarded-Port "";
     proxy_set_header Forwarded "";
     proxy_connect_timeout 3s;
     proxy_read_timeout 30s;

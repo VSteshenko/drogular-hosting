@@ -69,6 +69,9 @@ help:
 	@echo "  server-layout / server-init  Preview or create server paths under SERVER_ROOT (default /)"
 	@echo "  LAYOUT=server  Use initialized server paths for multi-site commands"
 	@echo "  server-check  Report Linux ARM64/AMD64 server readiness as JSON"
+	@echo "  ingress-challenge / ingress-enable  Rehearse HTTP-01 or HTTPS on loopback"
+	@echo "  ingress-status / ingress-disable  Verify or stop the local preview"
+	@echo "  test-ingress-nginx  Exercise isolated routing and rollback in Docker"
 	@echo "  ingress-plan  Preview domain mappings offline (local or server)"
 	@echo "  ingress-check  Check DNS and host ports with PUBLIC_IPV4 and optional BIND_IPV4"
 	@echo "  test-ingress  Test domain planning and readiness offline"
@@ -168,7 +171,7 @@ build-multisite: build-website
 verify-multisite: verify-website
 	sh scripts/build-website.sh verify mini-store
 
-test-release: test-integration test-https test-multisite
+test-release: test-integration test-https test-multisite test-ingress-nginx
 
 .PHONY: server-layout server-init layout-check multi-existing
 server-layout server-init:
@@ -243,6 +246,14 @@ test-server:
 	python3 -B tests/server.py
 	python3 -B tests/layout.py
 	python3 -B tests/bootstrap.py
+
+preview_targets := ingress-enable ingress-challenge ingress-status ingress-disable
+.PHONY: $(preview_targets) test-ingress-nginx
+test-ingress-nginx:
+	python3 -B tests/ingress_nginx.py
+
+$(preview_targets):
+	@python3 -B scripts/ingress_preview.py $@
 
 .PHONY: ingress-plan ingress-check test-ingress
 ingress-check:

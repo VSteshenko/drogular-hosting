@@ -11,3 +11,4 @@
 /dist/registry/
 /backups/
 /ingress.json
+/.drogular-ingress-preview/
