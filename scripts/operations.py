@@ -13,6 +13,8 @@ import tempfile
 import time
 
 import host_metrics
+import ingress_monitor
+import ingress_preview
 from deploy import check_https, check_pin, check_state, inspect, running
 from layout import server_layout
 from sites import ROOT, load, unique
@@ -89,7 +91,16 @@ def sample(compose, output, sites, layout=None, *, dashboard=False):
     record = {"timestamp": datetime.now(timezone.utc).isoformat(), "services": {}, "healthy": False}
     try:
         catalog = load(sites)
-        if dashboard and not (output / "compose.json").exists():
+        mode = os.getenv("INGRESS_MONITOR")
+        stage = None
+        if mode == "preview" and not layout:
+            stage = ingress_preview.active(ROOT / ".drogular-ingress-preview")
+            if stage:
+                compose = ingress_preview.compose_command(stage)
+                output = stage
+        if mode:
+            record["ingress"] = ingress_monitor.collect(mode, catalog, layout)
+        if (mode == "preview" and not stage) or (dashboard and not (output / "compose.json").exists()):
             report = {name: {"healthy": False, "status": "not-configured", "https": None}
                       for name in ["nginx", *catalog]}
         else:
@@ -101,13 +112,18 @@ def sample(compose, output, sites, layout=None, *, dashboard=False):
     except (ValueError, OSError):
         record["error"] = "Could not load the site catalog"
     if layout or dashboard or os.getenv("HOST_METRICS") == "1":
-        host = host_metrics.collect(layout, verify)
-        failures = ["service." + name for name, item in record["services"].items() if not item["healthy"]]
+        record["host"] = host_metrics.collect(layout, verify)
+    if "host" in record or "ingress" in record:
+        critical = ["service." + name for name, item in record["services"].items() if not item["healthy"]]
         if "error" in record:
-            failures.append("catalog.invalid")
-        critical = failures + host["critical"]
-        record.update(host=host, healthy=not critical, critical=critical,
-                      status="critical" if critical else "warning" if host["warnings"] else "ok")
+            critical.append("catalog.invalid")
+        alerts = []
+        for source in ("host", "ingress"):
+            if source in record:
+                critical.extend(record[source]["critical"])
+                alerts.extend(record[source]["warnings"])
+        record.update(healthy=not critical, critical=critical,
+                      status="critical" if critical else "warning" if alerts else "ok")
     record["duration_ms"] = round((time.monotonic() - start) * 1000)
     return record
 
@@ -152,7 +168,7 @@ def history(output, folder=None, host_only=False):
             for (payload,) in rows:
                 item = json.loads(payload)
                 if "host" in item:
-                    entries.append({k: item[k] for k in ("timestamp", "status", "critical", "host")})
+                    entries.append({k: item[k] for k in ("timestamp", "status", "critical", "host", "ingress") if k in item})
                     if len(entries) == limit:
                         break
             print(json.dumps(entries))
@@ -287,6 +303,17 @@ def main(action, compose):
     layout = server_layout()
     backups = layout.state / "backups" if layout else ROOT / "backups"
     monitoring = layout.state / "monitoring" if layout else None
+    if action == "ingress-monitor":
+        mode = os.getenv("INGRESS_MONITOR", "public" if layout else "preview")
+        result = ingress_monitor.collect(mode, load(sites), layout)
+        print(json.dumps(result, indent=2))
+        return int(bool(result["critical"]))
+    if action == "tls-history":
+        if layout:
+            raise ValueError("ACME history is currently local only")
+        root = ROOT / ".drogular-ingress-preview"
+        print(json.dumps(ingress_monitor.history(root, number("LIMIT", 20, 1, 1000)), indent=2))
+        return 0
     if action in ("monitor-history", "server-monitor-history"):
         return history(output, monitoring, action == "server-monitor-history")
     if action in ("server-monitor", "server-health"):
@@ -295,7 +322,7 @@ def main(action, compose):
             print(json.dumps(record, indent=2, allow_nan=False))
             return 0
         summary = {k: record[k] for k in ("timestamp", "status", "healthy", "critical")}
-        summary["warnings"] = record["host"]["warnings"]
+        summary["warnings"] = record["host"]["warnings"] + record.get("ingress", {}).get("warnings", [])
         print(json.dumps(summary, indent=2))
         return int(not record["healthy"])
     if action == "monitor-watch":

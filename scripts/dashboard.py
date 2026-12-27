@@ -42,7 +42,9 @@ def percent(value):
 
 def render(record, mode, interval, width, height, color):
     host = record["host"]
-    warnings, critical = host["warnings"], record["critical"]
+    ingress = record.get("ingress", {})
+    warnings = host["warnings"] + ingress.get("warnings", [])
+    critical = record["critical"]
     lines = []
     width = max(1, min(width - 1, 108))
 
@@ -92,6 +94,16 @@ def render(record, mode, interval, width, height, color):
         else:
             text = f"{name}  {state}  {cpu} CPU  {ram} RAM"
         line(text, "ok" if service["healthy"] else "critical")
+    if ingress:
+        line("INGRESS  /  " + ingress["mode"], "heading")
+        for item in ingress["sites"].values():
+            tls = item.get("tls", "--")
+            if "days_left" in item:
+                tls += f" {item['days_left']}d"
+            event = item.get("last_acme")
+            acme = f"  ACME {event['outcome']}" if event else ""
+            line(f"{item['host']}  DNS {item['dns']['status']}  HTTP {item.get('http') or '--'}"
+                 f"  TLS {tls}{acme}", item["status"])
     line("DOCKER STORAGE", "heading")
     docker = host["docker"] or {}
     for pair in (("images", "containers"), ("local_volumes", "build_cache")):

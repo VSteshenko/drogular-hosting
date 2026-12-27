@@ -11,6 +11,7 @@ import time
 
 import ingress
 import ingress_nginx
+import ingress_monitor
 import ingress_preview as preview
 import sites
 
@@ -87,8 +88,9 @@ def verify_reload(stage, domains, bundle):
             if bundle:
                 served(stage, domains, bundle)
             preview.verify(stage)
-        except subprocess.CalledProcessError as error:
-            if error.returncode not in (35, 60) or attempt == 9:
+        except (subprocess.CalledProcessError, preview.PendingRedirect) as error:
+            if attempt == 9 or (isinstance(error, subprocess.CalledProcessError)
+                                and error.returncode not in (35, 60)):
                 raise
             consecutive = 0
         else:
@@ -166,6 +168,15 @@ def status(stage, domains):
     return result
 
 
+def attempt(stage, catalog, domains, action, selected):
+    try:
+        rotate(stage, catalog, domains, selected)
+    except (Exception, KeyboardInterrupt):
+        ingress_monitor.journal(stage, action, selected, "failed")
+        raise
+    ingress_monitor.journal(stage, action, selected, "ok")
+
+
 def manage(root, action):
     catalog = sites.load(Path(os.getenv("SITES_DIR", sites.ROOT / "sites")))
     domains = ingress.mappings(sites.ROOT / "ingress.json", catalog)
@@ -184,14 +195,14 @@ def manage(root, action):
     if action == "tls-issue":
         if (stage / "tls/public").exists():
             raise ValueError("Already issued. Use tls-renew.")
-        rotate(stage, catalog, domains, set(domains.values()))
+        attempt(stage, catalog, domains, action, set(domains.values()))
     elif not (stage / "tls/public").exists():
         raise ValueError("Issuance incomplete. Retry tls-issue.")
     elif action == "tls-renew":
         selected = {host for host, info in status(stage, domains).items()
                     if info["due"] or os.getenv("FORCE") == "1"}
         if selected:
-            rotate(stage, catalog, domains, selected)
+            attempt(stage, catalog, domains, action, selected)
     elif action != "tls-status":
         raise ValueError("Unknown TLS command")
     served(stage, domains, stage / "tls/public")

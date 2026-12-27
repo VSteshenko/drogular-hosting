@@ -15,17 +15,19 @@ import sites
 from sites import ROOT
 
 
-def compose(stage, *args, capture=False):
-    env = dict(os.environ, MULTI_DIR=str(stage))
+def compose_command(stage):
+    env = ["env", f"MULTI_DIR={stage}"]
     extra = []
     if (stage / "pebble").is_dir():
-        env.update(ACME_UID=str(os.getuid()), ACME_GID=str(os.getgid()))
+        env.extend([f"ACME_UID={os.getuid()}", f"ACME_GID={os.getgid()}"])
         extra = ["-f", "compose.acme.yaml"]
-    return subprocess.run(["docker", "compose", "-p", stage.parent.name.lstrip("."),
-                           "--env-file", ".env.production.example",
-                           "-f", "compose.multisite.yaml", "-f", stage / "compose.json",
-                           "-f", stage / "ports.yaml", *extra, *args],
-                          cwd=ROOT, env=env, check=True, text=True,
+    return [*env, "docker", "compose", "-p", stage.parent.name.lstrip("."),
+            "--env-file", ".env.production.example", "-f", "compose.multisite.yaml",
+            "-f", stage / "compose.json", "-f", stage / "ports.yaml", *extra]
+
+
+def compose(stage, *args, capture=False):
+    return subprocess.run([*compose_command(stage), *args], cwd=ROOT, check=True, text=True,
                           stdout=subprocess.PIPE if capture else None).stdout
 
 
@@ -97,6 +99,10 @@ def request(stage, host, path, cert=None, *options):
     return subprocess.check_output([*args, *options, f"{scheme}://{host}{path}"], text=True)
 
 
+class PendingRedirect(ValueError):
+    """A challenge-only worker may still return 404 immediately after reload."""
+
+
 def verify(stage):
     for name, route in json.loads((stage / "probes.json").read_text()).items():
         host = route["host"]
@@ -108,6 +114,8 @@ def verify(stage):
                 cert = stage / "tls/public/root.pem"
             request(stage, host, route["path"], cert, "-f", "-o", os.devnull)
             redirect = request(stage, host, "/", None, "-o", os.devnull, "-w", "%{http_code} %{redirect_url}")
+            if redirect.strip() == "404":
+                raise PendingRedirect(f"{host}: challenge-only HTTP response")
             if redirect != f"308 https://{host}/":
                 raise ValueError(f"{host}: redirect failed")
         elif request(stage, host, "/", None, "-o", os.devnull, "-w", "%{http_code}") != "404":

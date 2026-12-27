@@ -959,6 +959,56 @@ at `/` (Website) or `/demo` (Mini Store). A null `https` means the probe did
 not run. Custom images and Nginx use Docker health only. The command does
 not start or restart services.
 
+#### Public HTTPS, DNS and certificate monitoring (0.7 development)
+
+Use `make ingress-monitor` for one JSON report. It exits nonzero on a
+critical condition. For continuous samples or the dashboard set
+`INGRESS_MONITOR` explicitly. Existing monitoring defaults stay unchanged.
+
+| Mode | Checks |
+| --- | --- |
+| `preview` | Read the active local preview, connect to loopback with the mapped SNI and Host, and verify HTTPS with the preview trust root. Skip public DNS. |
+| `dns` | Query A and AAAA via dig. Without `PUBLIC_IPV4`, a populated IPv4 answer remains unverified. No HTTPS traffic. |
+| `public` | Compare DNS to the required `PUBLIC_IPV4`, then connect directly to that IP on port 443 with the mapped hostname and system trust store. |
+
+The standalone report defaults to preview locally and public on a server.
+The public probe keeps using the expected address during DNS drift. An
+HTTP 200 in that case describes the intended endpoint. It does not show
+where another resolver sends visitors. Run from a separate network to
+check the outside path. The probe expects HTTP 200 on `/demo` for Mini
+Store and `/` for other sites. It does not follow redirects.
+
+```sh
+# With an active local HTTPS rehearsal
+make ingress-monitor
+make monitor-dashboard INGRESS_MONITOR=preview COUNT=1
+make monitor-watch INGRESS_MONITOR=preview COUNT=1
+make monitor-history LIMIT=1
+make tls-history LIMIT=10
+
+# DNS alone, before cutover
+make ingress-monitor INGRESS_MONITOR=dns
+
+# With the intended address and publicly trusted TLS
+make ingress-monitor INGRESS_MONITOR=public PUBLIC_IPV4="$VPS_IP"
+make server-health INGRESS_MONITOR=public PUBLIC_IPV4="$VPS_IP"
+```
+
+Preview mode uses preview containers for the dashboard and samples.
+`monitor-watch` stores the optional `ingress` section in the existing SQLite
+history, with the same retention settings. It includes the serial and expiry
+of the certificate actually served. At 30 days or less the dashboard warns.
+At 7 days or less the status becomes critical. A DNS error, unexpected
+address, AAAA record, failed TLS verification or failed HTTP check is critical.
+
+`tls-history` reads the last local ACME issue and renewal attempts, newest
+first. The journal keeps up to 1,000 entries under
+`.drogular-ingress-preview/acme.sqlite3` after shutdown. It stores times,
+actions, domain names, session identifiers and outcomes. Skipped renewals
+do not count as attempts. The active preview shows the latest outcome per
+domain for that session. A failed attempt warns even if HTTPS still works.
+Public mode has no access to server ACME events yet.
+
 #### Continuous monitoring
 
 Run the collector in the foreground. Stop it with Ctrl+C. Use a second

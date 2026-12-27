@@ -58,6 +58,8 @@ help:
 	@echo "  dr-fetch / dr-data / dr-verify SNAPSHOT=<id>  Stage, recover and verify"
 	@echo "  secret-set SITE=name KEY=NAME_FILE  Store or rotate a declared secret from stdin"
 	@echo "  secrets-check  Validate all declared secret sources"
+	@echo "  ingress-monitor [INGRESS_MONITOR=preview|dns|public]  Check mapped domains"
+	@echo "  tls-history [LIMIT=20]  Show local ACME attempts"
 	@echo "  monitor-dashboard [INTERVAL=5] [COUNT=1]  Live local or server terminal dashboard"
 	@echo "  server-monitor / server-health  Live host and site metrics or health summary"
 	@echo "  server-monitor-history [LIMIT=20]  Read server samples from SQLite"
@@ -311,6 +313,10 @@ test-offsite:
 secret-set secrets-check:
 	@python3 -B scripts/site_secrets.py $@
 
+.PHONY: ingress-monitor tls-history
+ingress-monitor tls-history:
+	@python3 -B scripts/operations.py $@
+
 .PHONY: monitor-dashboard
 monitor-dashboard:
 	@python3 -B scripts/dashboard.py $(multi)
@@ -337,6 +343,7 @@ restore-plan restore:
 	@python3 -B scripts/restore.py $@
 
 operations-check:
+	python3 -B tests/ingress_monitor.py
 	python3 -B tests/site_secrets.py
 	python3 -B tests/dashboard.py
 	python3 -B tests/host_metrics.py

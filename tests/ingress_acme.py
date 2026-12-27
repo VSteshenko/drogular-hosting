@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import ingress_acme as acme
 import ingress_preview as preview
 import ingress_nginx
+import ingress_monitor
 import sites
 
 DOMAINS = {"website": "www.example.org", "mini-store": "shop.example.org"}
@@ -23,9 +24,9 @@ class Lifecycle(unittest.TestCase):
     @patch.object(preview, "verify")
     def test_reload_requires_stable_routes(self, verify, served, sleep):
         handshake = subprocess.CalledProcessError(35, "curl")
-        verify.side_effect = [None, handshake, None, None]
+        verify.side_effect = [None, handshake, preview.PendingRedirect(), None, None]
         acme.verify_reload(None, DOMAINS, "bundle")
-        self.assertEqual(served.call_count, 4)
+        self.assertEqual(served.call_count, 5)
         verify.side_effect = handshake
         with self.assertRaises(subprocess.CalledProcessError):
             acme.verify_reload(None, DOMAINS, "bundle")
@@ -93,10 +94,19 @@ class Lifecycle(unittest.TestCase):
                     acme.manage(root, "tls-renew")
                 self.assertEqual(link.resolve(), good)
                 self.assertEqual(acme.status(stage, DOMAINS), renewed)
+                events = ingress_monitor.history(root)
+                self.assertEqual([event["outcome"] for event in events],
+                                 ["failed", "failed", "ok", "ok"])
+                with patch.object(preview, "active", return_value=stage):
+                    report = ingress_monitor.collect("preview", sites.load(sites.ROOT / "sites"))
+                self.assertFalse(report["critical"])
+                self.assertIn("ingress.website.acme_failed", report["warnings"])
+                self.assertEqual(report["sites"]["mini-store"]["http"], 200)
                 acme.served(stage, DOMAINS, good)
                 preview.verify(stage)
             finally:
                 preview.disable(root)
+            self.assertEqual(ingress_monitor.history(root), events)
 
 
 if __name__ == "__main__":
