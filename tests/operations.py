@@ -97,6 +97,23 @@ class Snapshots(unittest.TestCase):
                 patch("operations.time.sleep"), redirect_stdout(io.StringIO()):
             return operations.backup_watch(self.root, self.sites, self.root / "backups")
 
+    def test_ingress_manual_and_scheduled(self):
+        routes = self.root / "ingress.json"
+        routes.write_text('{"domains":{"website":"WWW.EXAMPLE.ORG"}}')
+        self.assertEqual(self.schedule(), 0)
+        auto, = (self.root / "backups/automatic").glob("*.json")
+        for path in (auto, self.save()):
+            data = verify(path)
+            self.assertEqual(data["format"], 2)
+            self.assertEqual(data["ingress"], {"domains": {"website": "www.example.org"}})
+        routes.write_text('{"domains":{"website":"a.org","website":"b.org"}}')
+        with self.assertRaises(ValueError):
+            self.save()
+        routes.unlink()
+        routes.symlink_to("missing")
+        with self.assertRaises(ValueError):
+            self.save()
+
     def test_rotation_across_runs(self):
         manual = self.save()
         folder = manual.parent / "automatic"

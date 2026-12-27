@@ -22,14 +22,22 @@ def domain(value):
     return name
 
 
-def mappings(path, catalog):
+def read_config(path, catalog):
     if path.is_symlink() or (path.exists() and not path.is_file()):
         raise ValueError("expected a regular file")
     try:
         raw = path.read_text(encoding="utf-8")
     except FileNotFoundError:
-        return {}
-    config = json.loads(raw, object_pairs_hook=unique)
+        return None
+    return {"domains": validate_config(json.loads(raw, object_pairs_hook=unique), catalog)}
+
+
+def mappings(path, catalog):
+    config = read_config(path, catalog)
+    return config["domains"] if config else {}
+
+
+def validate_config(config, catalog):
     if (not isinstance(config, dict) or set(config) != {"domains"}
             or not isinstance(config["domains"], dict)):
         raise ValueError('expected {"domains": {"site-id": "example.org"}}')

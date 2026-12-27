@@ -12,6 +12,9 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import offsite as dr
+import restore
+import ingress_monitor
+import sites
 from layout import ServerLayout
 from operations import backup, backup_watch, verify
 
@@ -35,6 +38,9 @@ class Offsite(unittest.TestCase):
         self.export = self.host.state / "volumes/export"
         self.export.mkdir()
         (self.export / "sample").write_text("private-data-12345")
+        self.domains = {"website": "www.example.org", "mini-store": "shop.example.org"}
+        (self.host.config / "ingress.json").write_text(json.dumps({"domains": self.domains}))
+        (self.host.acme / "account.key").write_text("private-acme-test")
         self.source = backup(self.host.state, self.host.sites, self.host.state / "backups")
 
     def test_refuse_local_directory_and_bad_key(self):
@@ -104,6 +110,20 @@ class Offsite(unittest.TestCase):
             report = recover("dr-fetch")
             self.assertEqual(report["data"], "staged")
             self.assertFalse((other.state / "volumes/export").exists())
+            source = Path(report["backup"])
+            self.assertNotIn("private-acme-test", source.read_text())
+            plan = restore.restore(sites.ROOT, source, layout=other)
+            self.assertEqual(plan["changes"], {"config/ingress.json": "add"})
+            self.assertFalse(plan["ingress"]["activate"])
+            restore.restore(sites.ROOT, source, plan["confirm"], other)
+            self.assertEqual(json.loads((other.config / "ingress.json").read_text())["domains"], self.domains)
+            self.assertFalse(any(other.acme.iterdir()))
+            self.assertFalse((other.state / "compose.json").exists())
+            for address in ("1.1.1.1", "8.8.8.8"):
+                with patch.dict(os.environ, PUBLIC_IPV4="8.8.8.8"), patch.object(
+                        ingress_monitor.ingress_check, "resolve", side_effect=[[address], []] * 2):
+                    status = ingress_monitor.collect("dns", sites.load(other.sites), other)
+                    self.assertEqual(bool(status["critical"]), address != "8.8.8.8")
             recover("dr-data")
             self.assertEqual((other.state / "volumes/export/sample").read_text(), "private-data-12345")
             with self.assertRaises(ValueError):

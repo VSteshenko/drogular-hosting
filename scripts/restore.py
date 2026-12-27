@@ -1,4 +1,5 @@
 """Plan and restore local multi-site configuration without touching Docker."""
+from contextlib import nullcontext
 import fcntl
 import json
 import os
@@ -7,6 +8,8 @@ import re
 import sys
 import tempfile
 
+import ingress
+import ingress_preview
 from layout import server_layout
 from deploy import check_pin, check_state
 from operations import checksum, verify
@@ -38,6 +41,8 @@ def desired(source, root):
                     check(records[key], site["target"])
                     files["deployments/" + key] = records[key]
     require(len(files) == len(catalog) + len(records), "Unexpected deployment file")
+    if data.get("ingress") is not None:
+        files["config/ingress.json"] = {"domains": ingress.validate_config(data["ingress"], catalog)}
     return files
 
 
@@ -46,6 +51,14 @@ def current_files(folders):
     for group, folder in folders.items():
         require(not folder.is_symlink() and (not folder.exists() or folder.is_dir()),
                 f"Unsafe {group} directory")
+        if group == "config":
+            # Other files here (including offsite.json) belong to this host.
+            path = folder / "ingress.json"
+            require(not path.is_symlink(), "Unsafe ingress.json symlink")
+            if path.exists():
+                require(path.is_file() and path.stat().st_nlink == 1, "Unsafe ingress.json")
+                result["config/ingress.json"] = path.read_bytes()
+            continue
         for path in folder.glob("*.json"):
             pattern = LABEL + (r"(?:\.failed)?" if group == "deployments" else "") + r"\.json"
             require(re.fullmatch(pattern, path.name) and not path.is_symlink() and path.is_file(),
@@ -71,7 +84,9 @@ def plan(files, before, folders):
             changes[key] = "replace"
     token = checksum([files, {k: v.hex() for k, v in before.items()},
                       {k: str(v.resolve()) for k, v in folders.items()}])
-    return {"changes": changes, "confirm": token}
+    mapping = files.get("config/ingress.json", {}).get("domains", {})
+    return {"changes": changes, "confirm": token,
+            "ingress": {"domains": mapping, "activate": False, "dns_check_required": bool(mapping)}}
 
 
 def replace(path, content):
@@ -141,6 +156,9 @@ def restore(root, source, confirm=None, layout=None):
     require(source.resolve().parent not in {folder.resolve() for folder in folders.values()},
             "Keep the snapshot outside the restore destinations")
     files = desired(source, root)
+    folders["config"] = layout.config if layout else root
+    require(source.resolve() != folders["config"].resolve() / "ingress.json",
+            "Snapshot conflicts with ingress.json")
     before = current_files(folders)
     result = plan(files, before, folders)
     if confirm is None:
@@ -151,7 +169,10 @@ def restore(root, source, confirm=None, layout=None):
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         lockfile = directory / "update.lock"
         require(not lockfile.is_symlink(), "Unsafe deployment lock")
-        with lockfile.open("a") as lock:
+        preview = root / ".drogular-ingress-preview"
+        with lockfile.open("a") as lock, (nullcontext() if layout else ingress_preview.locked(preview)):
+            if not layout:
+                require(not ingress_preview.active(preview), "Stop the preview with make ingress-disable before restore")
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             apply(files, before, folders, result["changes"], backups)
     return {"restored": len(result["changes"])}

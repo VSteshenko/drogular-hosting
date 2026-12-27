@@ -34,7 +34,11 @@ def drill(phase, mount, work, candidate):
         return subprocess.check_output(["make", "-s", "--no-print-directory", action, *options, *args],
                                        cwd=ROOT, input=data)
 
+    domains = {"website": "www.example.org", "mini-store": "shop.example.org"}
+    routes = layout.config / "ingress.json"
     if phase == "capture":
+        routes.write_text(json.dumps({"domains": domains}))
+        (layout.acme / "account.key").write_text("private-acme-fixture")
         path = layout.sites / "website.json"
         path.write_text(json.dumps(dict(json.loads(path.read_text()), secret_files=["TEST_TOKEN_FILE"])))
         make("secret-set", "SITE=website", "KEY=TEST_TOKEN_FILE", data=b"old-test-token")
@@ -50,11 +54,17 @@ def drill(phase, mount, work, candidate):
         backup = "BACKUP=" + report["backup"]
         assert "old-test-token" not in Path(report["backup"]).read_text()
         plan = json.loads(make("restore-plan", backup))
-        expected = {"sites/website.json": "replace"}
+        assert "private-acme-fixture" not in Path(report["backup"]).read_text()
+        assert not routes.exists()
+        assert plan["ingress"] == {"domains": domains, "activate": False, "dns_check_required": True}
+        expected = {"sites/website.json": "replace", "config/ingress.json": "add"}
         if not candidate:
             expected.update({"deployments/website.json": "add", "deployments/mini-store.json": "add"})
         assert plan["changes"] == expected
         make("restore", backup, "CONFIRM=" + plan["confirm"])
+        assert json.loads(routes.read_text()) == {"domains": domains}
+        assert not any(layout.acme.iterdir())
+        assert not json.loads(make("restore-plan", backup))["changes"]
         offsite.main("dr-data", [])
         assert (layout.state / "volumes/export/example.txt").read_bytes() == fixture
         assert not any((layout.config / "secrets").iterdir())
@@ -69,6 +79,9 @@ def drill(phase, mount, work, candidate):
             def running():
                 make("multi-up")
                 make("monitor")
+                bindings = subprocess.check_output([*compose, "port", "nginx", "8443"], text=True)
+                assert bindings.startswith("127.0.0.1:")
+                assert not (layout.state / "tls/public").exists()
                 ids = subprocess.check_output([*compose, "ps", "-q"]).splitlines()
                 assert len(ids) == 3
                 return sorted(ids), (layout.state / "tls/cert.pem").read_bytes()

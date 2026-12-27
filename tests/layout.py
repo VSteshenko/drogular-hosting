@@ -53,6 +53,19 @@ class Layout(unittest.TestCase):
         self.assertEqual((self.config / "hosting.env").stat().st_mode & 0o777, 0o600)
         self.assertEqual(self.make("site-list"), self.make("site-list", server=False))
 
+    def test_legacy_layout_and_acme_permissions(self):
+        self.make("server-init")
+        acme = self.state / "acme"
+        acme.rmdir()
+        self.make("ingress-plan")
+        self.make("server-init")
+        self.assertEqual(acme.stat().st_mode & 0o777, 0o700)
+        acme.chmod(0o755)
+        self.make("server-init", fail=True)
+        acme.rmdir()
+        acme.symlink_to(self.state / "tls")
+        self.make("server-init", fail=True)
+
     def test_rerun_preserves_data(self):
         self.make("server-init")
         site = self.config / "sites/website.json"
@@ -115,20 +128,28 @@ class Layout(unittest.TestCase):
 
     def test_backup_restore_and_isolation(self):
         self.make("server-init")
+        local = self.repo / "ingress.json"
+        local.write_text('{"domains":{"website":"local.example.org"}}')
+        routes = self.config / "ingress.json"
+        routes.write_text('{"domains":{"website":"server.example.org"}}')
         snapshot = Path(self.make("backup"))
+        self.assertNotIn("local.example.org", snapshot.read_text())
         self.assertEqual(snapshot.parent, self.state / "backups")
         self.make("backup-watch", "COUNT=1")
         self.assertEqual(len(list((self.state / "backups/automatic").glob("*.json"))), 1)
+        routes.unlink()
         site = self.config / "sites/website.json"
         expected = json.loads(site.read_text())
         site.unlink()
         source = f"BACKUP={snapshot}"
         plan = json.loads(self.make("restore-plan", source))
-        self.assertEqual(plan["changes"], {"sites/website.json": "add"})
+        self.assertEqual(plan["changes"], {"sites/website.json": "add", "config/ingress.json": "add"})
         confirm = "CONFIRM=" + plan["confirm"]
         self.make("restore", source, confirm, server=False, fail=True)
         self.make("restore", source, confirm)
         self.assertEqual(json.loads(site.read_text()), expected)
+        self.assertIn("server.example.org", routes.read_text())
+        self.assertIn("local.example.org", local.read_text())
         self.assertEqual(len(list(snapshot.parent.glob("before-restore-*"))), 1)
         self.assertFalse((self.repo / "backups").exists())
         self.assertFalse((self.repo / ".multisite").exists())

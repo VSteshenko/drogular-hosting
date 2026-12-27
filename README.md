@@ -1176,14 +1176,18 @@ snapshot=$(make -s backup) && make backup-verify BACKUP="$snapshot"
 
 Each run writes a new private JSON file under `backups/` with a UTC timestamp,
 the validated site catalog, `website.lock` and existing deployment and failure
-records for configured sites. Avoid editing the catalog during capture.
+records for configured sites. Format 2 also records the validated domain
+mapping from `ingress.json` in the checkout or the selected server configuration
+directory. An absent file is stored as null. Invalid mappings abort capture.
+Avoid editing the catalog or domain assignments during capture.
 A concurrent deployment blocks the snapshot. Retry after the update ends.
 
 Treat snapshots as sensitive. Public limits and reference names remain
 visible. See [migration and recovery](#migration-and-recovery) for legacy
 inline credentials. Copy snapshots to protected storage outside this host. The embedded SHA-256
 checksum detects accidental changes and provides no proof of origin.
-Snapshots exclude TLS files, separate environment files, Docker images,
+Snapshots exclude ACME accounts, TLS files, public IP and activation state,
+separate environment files, Docker images,
 application data and volumes. Keep the matching hosting checkout separately.
 
 #### Scheduled snapshots and rotation
@@ -1240,6 +1244,8 @@ Run `make test-offsite` and `make test-dr` with synthetic fixtures.
 Use a trusted manual or automatic snapshot outside the destination directories.
 Use a checkout with the same `website.lock` and matching Compose defaults.
 Stop update watchers and pause other configuration edits during recovery.
+Stop any active local preview with `make ingress-disable` before applying changes.
+A server restore requires public traffic to be disabled separately.
 For a running stack, use `make multi-down` before applying a plan that
 removes or renames services.
 
@@ -1248,8 +1254,15 @@ make restore-plan BACKUP=/path/to/snapshot.json
 ```
 
 Review the JSON plan. It lists files to add, replace or remove in `sites/`
-and `.multisite/deployments/`. **Managed JSON files missing from the
-snapshot will be removed**, including newer sites and release pins.
+and `.multisite/deployments/`. The logical path `config/ingress.json` refers
+to the checkout's `ingress.json` locally or the server configuration directory.
+**Managed JSON files missing from the snapshot will be removed**, including
+newer sites and release pins. A format 1 snapshot from 0.6.0 has no domain
+mapping and proposes removal of an existing ingress file. Save any needed
+assignments before proceeding. Format 2 requires the updated restore tooling.
+The plan lists domain assignments and marks activation false. Follow the
+[DNS and TLS recovery checklist](docs/disaster-recovery.md#recover-public-domains)
+before cutover.
 The plan omits environment values. Check the trusted source separately
 for image and environment changes. Copy the full `confirm` value to apply.
 

@@ -108,7 +108,9 @@ appears in the list. Never initialize over a missing or damaged repository.
 
 The bundled applications have no persistent data mounts. The default
 captures the validated catalog, release pins, failure records and Website
-lock. It excludes secret contents, TLS keys, user environment overrides,
+lock. Format 2 includes validated domain assignments. Format 1 snapshots
+remain readable with matching Website pins. The capture excludes host IPs,
+activation state, secret contents, ACME accounts, TLS keys, user environment overrides,
 Docker images, SQLite monitoring history and the Restic password.
 
 For a consistent application export, explicitly enable `"data": true`.
@@ -181,6 +183,40 @@ age of the recovered configuration snapshot. These measurements exclude
 host provisioning and do not guarantee a recovery objective. Resume
 schedulers after successful checks and protect or retire staging copies.
 
+## Recover public domains
+
+1. Keep external traffic disabled during recovery. Record the previous
+   DNS records, TTL and fallback address. The plan lists `config/ingress.json`
+   and the target domains, with `activate: false`. Restoring a 0.6 snapshot
+   or a format 2 snapshot without an ingress file proposes removal of an
+   existing assignment file. Review this before confirming. The original
+   file is saved under `before-restore-*/config/` on changes.
+2. Run `make ingress-plan LAYOUT=server` after restoring the configuration.
+   Compare each hostname and origin with the intended catalog. Confirm
+   local HTTPS and application health first. The restore command never
+   changes DNS, requests certificates or starts a public listener.
+3. On a replacement host, rerun `make server-init` to provision the private
+   `/var/lib/drogular-hosting/acme` directory (0700). It is separate from
+   Nginx mounts and the application export. Existing account and key files
+   are left untouched. Plan fresh issuance on a clean host. If retaining an
+   account is necessary, keep that material in independent protected storage.
+   Never import the Pebble rehearsal credentials or its test trust root.
+4. Set `VPS_IP` to the new public IPv4. Check the bind address separately
+   with `BIND_IPV4` behind NAT. A stale record should fail these checks.
+   Recheck after the operator updates DNS and old answers expire.
+
+```sh
+make ingress-monitor LAYOUT=server INGRESS_MONITOR=dns PUBLIC_IPV4="$VPS_IP"
+make ingress-check LAYOUT=server PUBLIC_IPV4="$VPS_IP"
+```
+
+5. Public activation and automated server issuance are pending server
+   integration. Once available, verify HTTP-01 on a preview name before
+   requesting trusted certificates. Test each real hostname from another
+   network with `make ingress-monitor INGRESS_MONITOR=public PUBLIC_IPV4="$VPS_IP"`
+   using a matching local domain map. If verification fails, keep the old
+   service available and restore the previous DNS records.
+
 ## Rehearsal
 
 Run `make test-offsite` for repository tests and `make test-dr` on an
@@ -188,7 +224,11 @@ ARM64 Docker host with access to GitHub releases and GHCR. The local drill
 uses two disposable roots, temporary loopback ports and a temporary directory
 standing in for the mount. It installs v0.5.0, captures a synthetic export,
 destroys the source stack, restores the configuration, provisions a fresh
-test token and validates the data, both images and HTTPS.
+test token and validates the data, both images and HTTPS. It also checks
+domain mappings, repeat planning and exclusion of a synthetic ACME key.
+With the native application images and matching `dist/images/images.txt`
+available, `python3 -B tests/disaster.py --candidate` runs the two-root
+rehearsal without fetching a published installation.
 
 The Encrypted recovery drill workflow uses two fresh ARM64 VMs and transfers
 only a synthetic Restic repository through a one-day Actions artifact.

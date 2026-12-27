@@ -44,6 +44,81 @@ class Restore(unittest.TestCase):
         with redirect_stderr(io.StringIO()):
             return restore.restore(self.root, self.source, confirm)
 
+    def rewrite(self, data):
+        self.source.write_text(json.dumps({"data": data, "sha256": checksum(data)}))
+
+    def test_ingress_round_trip_and_stale_confirmation(self):
+        path = self.root / "ingress.json"
+        old = '{"domains":{"website":"old.example.org"}}'
+        path.write_text(old)
+        other = self.root / "offsite.json"
+        other.write_text("untouched")
+        data = json.loads(self.source.read_text())["data"]
+        data["ingress"] = {"domains": {"website": "WWW.Example.org"}}
+        self.rewrite(data)
+        plan = self.run_restore()
+        self.assertEqual(plan["changes"]["config/ingress.json"], "replace")
+        self.assertEqual(plan["ingress"]["domains"], {"website": "www.example.org"})
+        self.assertFalse(plan["ingress"]["activate"])
+        self.assertEqual(path.read_text(), old)
+        path.write_text('{"domains":{}}')
+        with self.assertRaisesRegex(ValueError, "stale"):
+            self.run_restore(plan["confirm"])
+        path.write_text(old)
+        self.run_restore(plan["confirm"])
+        self.assertEqual(json.loads(path.read_text())["domains"], plan["ingress"]["domains"])
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(other.read_text(), "untouched")
+        recovery, = (self.root / "backups").glob("before-restore-*")
+        self.assertEqual((recovery / "config/ingress.json").read_text(), old)
+        self.assertEqual(self.run_restore()["changes"], {})
+
+    def test_legacy_snapshot_without_ingress(self):
+        data = json.loads(self.source.read_text())["data"]
+        data["format"] = 1
+        del data["ingress"]
+        self.rewrite(data)
+        path = self.root / "ingress.json"
+        path.write_text('{"domains":{"website":"old.example.org"}}')
+        plan = self.run_restore()
+        self.assertEqual(plan["changes"]["config/ingress.json"], "remove")
+        self.assertEqual(plan["ingress"]["domains"], {})
+        self.run_restore(plan["confirm"])
+        self.assertFalse(path.exists())
+        self.assertFalse(self.run_restore()["changes"])
+
+    def test_invalid_ingress_snapshot(self):
+        data = json.loads(self.source.read_text())["data"]
+        for invalid in ({"domains": {"missing": "example.org"}},
+                        {"domains": {"website": "bad/path"}},
+                        {"domains": {}, "enabled": True}, [], {}):
+            data["ingress"] = invalid
+            self.rewrite(data)
+            with self.assertRaises(ValueError):
+                self.run_restore()
+        data.pop("ingress")
+        self.rewrite(data)
+        with self.assertRaises(ValueError):
+            self.run_restore()
+        data.update(format=1, ingress={"domains": {}})
+        self.rewrite(data)
+        with self.assertRaises(ValueError):
+            self.run_restore()
+
+    def test_ingress_symlink_and_active_preview(self):
+        link = self.root / "ingress.json"
+        link.symlink_to(self.source)
+        with self.assertRaises(ValueError):
+            self.run_restore()
+        link.unlink()
+        preview = self.root / ".drogular-ingress-preview"
+        (preview / "candidate-test").mkdir(parents=True, mode=0o700)
+        preview.chmod(0o700)
+        (preview / "current").symlink_to("candidate-test")
+        with self.assertRaisesRegex(ValueError, "ingress-disable"):
+            self.run_restore(self.run_restore()["confirm"])
+        self.assertFalse(self.state.exists())
+
     def test_round_trip(self):
         result = self.run_restore()
         self.assertEqual(result["changes"], {"sites/website.json": "replace", "sites/other.json": "remove",
@@ -75,6 +150,9 @@ class Restore(unittest.TestCase):
         self.assertEqual((output / "secrets/website.TOKEN_FILE").read_bytes(), b"private-rotated")
 
     def test_rollback(self):
+        routes = self.root / "ingress.json"
+        original = b'{"domains":{"website":"old.example.org"}}'
+        routes.write_bytes(original)
         token = self.run_restore()["confirm"]
         write = restore.replace
 
@@ -86,6 +164,7 @@ class Restore(unittest.TestCase):
         with patch("restore.replace", side_effect=fail), self.assertRaises(OSError):
             self.run_restore(token)
         self.assertEqual(self.run_restore()["confirm"], token)
+        self.assertEqual(routes.read_bytes(), original)
         self.assertTrue(self.extra.exists())
         self.assertFalse(self.state.exists())
 

@@ -13,6 +13,7 @@ import tempfile
 import time
 
 import host_metrics
+import ingress
 import ingress_monitor
 import ingress_preview
 from deploy import check_https, check_pin, check_state, inspect, running
@@ -183,7 +184,7 @@ def checksum(data):
     return hashlib.sha256(encoded).hexdigest()
 
 
-def backup(output, sites, destination, *, automatic=False):
+def backup(output, sites, destination, *, automatic=False, config_dir=None):
     deployments = output / "deployments"
     deployments.mkdir(parents=True, exist_ok=True)
     with (deployments / "update.lock").open("a") as lock:
@@ -206,8 +207,9 @@ def backup(output, sites, destination, *, automatic=False):
                         raise ValueError("Invalid deployment metadata for backup") from None
                     records[path.name] = record
         now = datetime.now(timezone.utc)
-        data = {"format": 1, "created": now.isoformat(), "sites": catalog, "deployments": records,
-                "website_lock": (ROOT / "website.lock").read_text()}
+        routes = ingress.read_config((config_dir or sites.parent) / "ingress.json", catalog)
+        data = {"format": 2, "ingress": routes, "created": now.isoformat(), "sites": catalog,
+                "deployments": records, "website_lock": (ROOT / "website.lock").read_text()}
     if automatic:
         data["automatic"] = True
     destination.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -226,8 +228,15 @@ def backup(output, sites, destination, *, automatic=False):
 def verify(path):
     snapshot = json.loads(path.read_text(), object_pairs_hook=unique)
     data = snapshot["data"]
-    if data["format"] != 1 or snapshot["sha256"] != checksum(data):
+    if (type(data["format"]) is not int or data["format"] not in (1, 2)
+            or snapshot["sha256"] != checksum(data)):
         raise ValueError("Invalid snapshot format or checksum")
+    if ("ingress" in data) != (data["format"] == 2):
+        raise ValueError("Invalid ingress field for snapshot format")
+    if data.get("ingress") is not None:
+        if not isinstance(data.get("sites"), dict):
+            raise ValueError("Invalid snapshot site catalog")
+        ingress.validate_config(data["ingress"], data["sites"])
     return data
 
 
@@ -255,7 +264,7 @@ def rotate(folder, current, keep):
     return removed
 
 
-def backup_watch(output, sites, destination, layout=None):
+def backup_watch(output, sites, destination, layout=None, *, config_dir=None):
     interval = number("INTERVAL", 86400, 1, 604800)
     count = number("COUNT", 0, 0, 1000000)
     keep = number("KEEP", 7, 1, 10000)
@@ -271,7 +280,7 @@ def backup_watch(output, sites, destination, layout=None):
             raise ValueError("A backup scheduler is already running")
         while True:
             try:
-                path = backup(output, sites, folder, automatic=True)
+                path = backup(output, sites, folder, automatic=True, config_dir=config_dir)
                 verify(path)
                 report = {"backup": str(path), "removed": rotate(folder, path, keep)}
                 settings = (layout.config if layout else output) / "offsite.json"
@@ -330,9 +339,9 @@ def main(action, compose):
     if action == "monitor":
         return monitor(compose, output, load(sites))
     if action == "backup-watch":
-        return backup_watch(output, sites, backups, layout)
+        return backup_watch(output, sites, backups, layout, config_dir=layout.config if layout else ROOT)
     if action == "backup":
-        print(backup(output, sites, backups))
+        print(backup(output, sites, backups, config_dir=layout.config if layout else ROOT))
         return 0
     raise ValueError("Unknown operation")
 

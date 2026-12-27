@@ -20,11 +20,12 @@ class ServerLayout:
         self.config = base / "etc" / APP
         self.state = base / "var/lib" / APP
         self.sites = self.config / "sites"
+        self.acme = self.state / "acme"
         self.env = self.config / "hosting.env"
         self.dirs = (self.code, self.code / "releases", self.config, self.sites,
                      self.config / "secrets", self.state, self.state / "deployments",
                      self.state / "monitoring", self.state / "backups",
-                     self.state / "volumes", self.state / "tls", self.state / "nginx")
+                     self.state / "volumes", self.acme, self.state / "tls", self.state / "nginx")
 
     def plan(self):
         return {"directories": [str(p) for p in self.dirs], "environment": str(self.env),
@@ -37,11 +38,12 @@ class ServerLayout:
                     raise ValueError(f"Unexpected symlink above {path}")
             if path.is_symlink():
                 raise ValueError(f"Unexpected symlink: {path}")
-            if initializing and not path.exists():
+            # Existing 0.6 installations can still run before server-init provisions ACME.
+            if (initializing or path == self.acme) and not path.exists():
                 continue
             if not (path.is_file() if path == self.env else path.is_dir()):
                 raise ValueError(f"Missing or invalid {path}. Run make server-init first")
-            if path in (self.config, self.state, self.env, self.config / "secrets"):
+            if path in (self.config, self.state, self.env, self.config / "secrets", self.acme):
                 if path.stat().st_mode & 0o077:
                     raise ValueError(f"Expected owner-only access to {path}")
 
