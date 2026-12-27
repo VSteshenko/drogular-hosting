@@ -148,7 +148,7 @@ with Compose. Run on a trusted Linux systemd host as the operator who
 owns the private directories described above. Keep ports 80 and 443
 free. The server commands select the server layout automatically. Set
 the same absolute `SERVER_ROOT` on all commands if staging outside `/`.
-Use the commands below once the v0.6.0 release assets are available.
+The commands below use the [published v0.6.0 release](https://github.com/VSteshenko/drogular-hosting/releases/tag/v0.6.0).
 
 ```sh
 make server-plan VERSION=v0.6.0
@@ -202,15 +202,16 @@ an incomplete release. For an intentionally stopped installed stack, use
 `make multi-up LAYOUT=server`. Use the per-site commands for later image
 updates. This stage does not switch between installed hosting versions.
 
-**Live test.** Run `make test-bootstrap` on Linux ARM64 or Apple Silicon
-with an ARM64 Docker engine. It fetches v0.5.0, verifies two invocations
-of `server-up` and compares status, container IDs, TLS and pins. It uses
+**Live test.** Run `make test-bootstrap` with a Linux ARM64 or AMD64 Docker
+engine. It fetches v0.6.0, checks the native image platform and verifies two invocations
+of `server-up`. It compares status, container IDs, TLS and pins. It uses
 a disposable root, a distinct project and random IPv4 loopback ports,
 then tears them down. Its `BOOTSTRAP_TEST=1` mode skips host OS, systemd
 and fixed-port checks only. The standard `make ci` runs offline bootstrap
 tests so registry outages do not block unrelated changes. The separate
-Server Bootstrap workflow runs the live test on Linux ARM64 for pushes to
-main that change the installer, its live test or the workflow itself.
+Server Bootstrap workflow tests v0.6.0 on both native Linux runners and
+`make test-bootstrap VERSION=v0.5.0` on ARM64. It runs on pushes to main
+that change the installer, its live test, release notes or the workflow itself.
 It can also be started manually. Keep the test release compatible with
 the checkout's Website lock.
 
@@ -1125,7 +1126,7 @@ the staging stack. Use `ENV=production` for the production stack.
 | `make server-up VERSION=v0.6.0` | Bootstrap the server or verify the same installation. |
 | `make server-status` | Report the active hosting release and service health. |
 | `make test-server` | Run isolated readiness, layout and bootstrap tests. |
-| `make test-bootstrap` | Exercise the published v0.5.0 release with Docker. |
+| `make test-bootstrap` | Exercise the published v0.6.0 release with Docker. |
 | `make up` | Start the stack and wait up to 45 seconds for health. |
 | `make down` | Remove the selected stack and its network. |
 | `make restart` | Validate the configuration, then recreate containers to apply changes. |

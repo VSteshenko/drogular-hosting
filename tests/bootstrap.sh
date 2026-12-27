@@ -3,10 +3,13 @@
 set -eu
 cd "$(dirname "$0")/.."
 unset WEBSITE_IMAGE MINISTORE_IMAGE NGINX_IMAGE
+version=${VERSION:-v0.6.0}
+platform=$(python3 -B scripts/registry.py platform)
+test "$platform" = "${EXPECTED_PLATFORM:-$platform}"
 work=$(mktemp -d)
 root="$work/server"
 bootstrap_make() {
-    make -s --no-print-directory SERVER_ROOT="$root" BOOTSTRAP_TEST=1 VERSION=v0.5.0 "$@"
+    make -s --no-print-directory SERVER_ROOT="$root" BOOTSTRAP_TEST=1 VERSION="$version" "$@"
 }
 cleanup() {
     if [ -L "$root/opt/drogular-hosting/current" ]; then
@@ -32,18 +35,24 @@ cmp "$work/first" "$work/repeated"
 cmp "$work/first" "$work/status"
 cmp "$state/tls/cert.pem" "$work/cert"
 diff -r "$state/deployments" "$work/pins"
-python3 - "$work" <<'PY'
+python3 - "$work" "$version" "$platform" <<'PY'
 import json
 from pathlib import Path
+import subprocess
 import sys
 
 work = Path(sys.argv[1])
+version, platform = sys.argv[2:]
 plan = json.loads((work / "plan").read_text())
 status = json.loads((work / "status").read_text())
-assert status["healthy"] and status["version"] == "v0.5.0"
+assert status["healthy"] and status["version"] == version
 assert status["hosting"] == plan["release"]["hosting"]
 for name in ("website", "mini-store"):
     site = status["services"][name]
     assert site["https"] and site["image"] == plan["release"]["images"][name]
-print("v0.5.0 installation, HTTPS, repeated startup and status passed")
+    actual = subprocess.check_output(["docker", "image", "inspect", "-f",
+                                      "{{.Os}}/{{.Architecture}}", site["image"]], text=True).strip()
+    assert actual == platform, (name, actual, platform)
+    print(name, actual, site["image"])
+print(f"{version} installation, HTTPS, repeated startup and status passed")
 PY

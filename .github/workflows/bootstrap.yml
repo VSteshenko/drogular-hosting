@@ -15,13 +15,29 @@ permissions:
 
 jobs:
   bootstrap:
-    runs-on: ubuntu-24.04-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+            version: v0.5.0
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+            version: v0.6.0
+          - runner: ubuntu-24.04
+            arch: amd64
+            version: v0.6.0
+    runs-on: ${{ matrix.runner }}
+    env:
+      VERSION: ${{ matrix.version }}
+      EXPECTED_PLATFORM: linux/${{ matrix.arch }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - name: Check host readiness on Linux ARM64
+      - name: Check host readiness on ${{ matrix.arch }}
         run: |
           set -euo pipefail
           # Like Hosting CI, allow a freshly started runner to finish booting.
@@ -34,5 +50,5 @@ jobs:
             jq -r '.checks | to_entries[] | select(.value.status == "fail") | "::error::Failed readiness check: " + .key + " " + (.value.value | tostring)' "$RUNNER_TEMP/readiness.json"
             exit 1
           fi
-      - name: Install v0.5.0 twice and verify HTTPS, container IDs, TLS and pins
+      - name: Install ${{ matrix.version }} twice and verify HTTPS, container IDs, TLS and pins
         run: make test-bootstrap
