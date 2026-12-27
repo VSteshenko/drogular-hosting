@@ -69,6 +69,8 @@ help:
 	@echo "  server-layout / server-init  Preview or create server paths under SERVER_ROOT (default /)"
 	@echo "  LAYOUT=server  Use initialized server paths for multi-site commands"
 	@echo "  server-check  Report Linux ARM64/AMD64 server readiness as JSON"
+	@echo "  ingress-plan  Preview domain mappings offline (local or server)"
+	@echo "  test-ingress  Test domain planning without Docker or DNS"
 	@echo "  test-server  Run server readiness tests without a live Docker engine"
 	@echo "  monitor-watch [INTERVAL=60] [COUNT=0] [KEEP=1440]  Record health and resource samples"
 	@echo "  monitor-history [LIMIT=20]  Show newest samples first"
@@ -241,7 +243,14 @@ test-server:
 	python3 -B tests/layout.py
 	python3 -B tests/bootstrap.py
 
-ci: test-server test-services operations-check check-lock registry-check update-check
+.PHONY: ingress-plan test-ingress
+ingress-plan:
+	@python3 -B scripts/ingress.py
+
+test-ingress:
+	python3 -B tests/ingress.py
+
+ci: test-ingress test-server test-services operations-check check-lock registry-check update-check
 	$(MAKE) build-multisite
 	$(MAKE) test-release
 

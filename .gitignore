@@ -10,3 +10,4 @@
 /dist/bundles/
 /dist/registry/
 /backups/
+/ingress.json

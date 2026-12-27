@@ -422,6 +422,33 @@ only the bundled targets. Supply other images separately.
 The generated configuration and local key stay outside Git. Edit site
 files in `sites/` and shared proxy settings in `nginx/conf.d/proxy.inc`.
 
+### Preview public domains (0.7 development)
+
+Run `make ingress-plan` to print the proposed routes as JSON. This offline
+preview never changes Nginx, opens ports, checks DNS or requests certificates.
+A site marked `public` is only a proposal. Current traffic stays on loopback.
+
+For local use, create `ingress.json` in the repository root (ignored by Git).
+For an initialized server, run `make ingress-plan LAYOUT=server` to read
+`/etc/drogular-hosting/ingress.json` under the selected `SERVER_ROOT`.
+The server never falls back to local mappings.
+
+```json
+{
+  "domains": {
+    "website": "drogular.org",
+    "mini-store": "store.drogular.org"
+  }
+}
+```
+
+Keys are catalog file names without `.json`. Omit a site to keep it private.
+A missing file or `{"domains": {}}` keeps every site private. Use one ASCII
+hostname per site, without a scheme, port, wildcard or trailing dot. Names
+are lowercased before checking uniqueness. Invalid input produces a nonzero
+exit, diagnostics on stderr and no partial plan. Run `make test-ingress`
+for isolated checks. See the [0.7 roadmap](docs/0.7.0.md).
+
 ### Site secrets
 
 The bundled sites need no application credentials. Mini Store uses two
