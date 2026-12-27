@@ -64,11 +64,15 @@ def plan(directory, path):
     return {"sites": sites}
 
 
+def current_plan():
+    layout = server_layout()
+    directory = layout.sites if layout else Path(os.getenv("SITES_DIR", ROOT / "sites"))
+    config = (layout.config if layout else ROOT) / "ingress.json"
+    return plan(directory, config)
+
+
 if __name__ == "__main__":
     try:
-        layout = server_layout()
-        directory = layout.sites if layout else Path(os.getenv("SITES_DIR", ROOT / "sites"))
-        config = (layout.config if layout else ROOT) / "ingress.json"
-        print(json.dumps(plan(directory, config), indent=2))
+        print(json.dumps(current_plan(), indent=2))
     except (OSError, KeyError, ValueError, RecursionError) as error:
         sys.exit(str(error))

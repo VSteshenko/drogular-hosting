@@ -88,26 +88,33 @@ def local_engine():
     return bool(endpoint and endpoint.startswith("unix://"))
 
 
-def bindings(rows, port):
+def bindings(rows, port, address="127.0.0.1"):
     # Docker can publish via NAT even when there is no listening host socket.
     owners = []
     for row in rows.splitlines():
         project, service, ports = row.rsplit("|", 2)
         for mapping in ports.split(", "):
-            match = re.fullmatch(r"(127\.0\.0\.1|0\.0\.0\.0|\[::\]|::):(\d+)(?:-(\d+))?->(.+)/tcp", mapping)
+            match = re.fullmatch(r"([0-9.]+|\[::\]|::):(\d+)(?:-(\d+))?->(.+)/tcp", mapping)
             if match:
                 ip, first, last, target = match.groups()
-                if int(first) <= port <= int(last or first):
+                if ip in (address, "0.0.0.0", "[::]", "::") and int(first) <= port <= int(last or first):
                     owners.append((project, service, ip, target))
     return owners
 
 
-def port_state(rows, port):
-    owners = bindings(rows, port)
+def docker_port_state(rows, port, address):
+    owners = bindings(rows, port, address)
     if owners:
         if owners == [(PROJECT, "nginx", "127.0.0.1", str(PORTS[port]))]:
             return "managed"
         return "occupied"
+    return None
+
+
+def port_state(rows, port):
+    state = docker_port_state(rows, port, "127.0.0.1")
+    if state:
+        return state
     try:
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", port))

@@ -449,6 +449,38 @@ are lowercased before checking uniqueness. Invalid input produces a nonzero
 exit, diagnostics on stderr and no partial plan. Run `make test-ingress`
 for isolated checks. See the [0.7 roadmap](docs/0.7.0.md).
 
+### Check DNS and ingress readiness (0.7 development)
+
+Install `dig` (dnsutils on Debian), use a local Docker engine and run
+`make ingress-check` to inspect the configured names. Without a target
+IP it prints diagnostics and fails readiness. On the intended host run
+
+```sh
+make ingress-check LAYOUT=server PUBLIC_IPV4="$VPS_IP"
+# For NAT, specify the local interface separately.
+make ingress-check LAYOUT=server PUBLIC_IPV4="$VPS_IP" BIND_IPV4="$LAN_IP"
+```
+
+Set the variables above to actual addresses. The bind address defaults to
+the public IPv4. For the preview drill, map only Website to the unused
+preview name. Set its A record to the public IP. Wait for old answers to
+expire and compare independent resolvers before cutover. The check queries
+one resolver via dig. It requires exactly the expected IPv4 address and no
+AAAA records for each mapped name. Missing records, resolver errors and
+mixed old/new A answers block readiness.
+
+The command inspects Docker mappings and briefly binds TCP sockets without
+listening. It recognizes the stack's own loopback mappings. If privileged
+ports cannot be bound, it checks listeners with Linux `ss` (iproute2) or
+macOS `netstat`. Unknown port ownership blocks readiness. Check permissions
+and rerun on the target Linux host. The probe makes no persistent changes.
+
+JSON `ready` covers local prerequisites only. Any failure exits nonzero.
+External reachability stays unverified. During rollout allow inbound TCP
+80 and 443 in the provider and host firewalls and, behind NAT, forward
+both ports to the bind address. After activation verify the HTTP challenge
+and HTTPS route from a separate network before moving live traffic.
+
 ### Site secrets
 
 The bundled sites need no application credentials. Mini Store uses two
