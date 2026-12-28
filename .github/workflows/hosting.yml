@@ -3,7 +3,7 @@ name: Hosting CI and delivery
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, 'ci/0.7.0-rc*']
     tags: ['v*']
   workflow_dispatch:
   schedule:
@@ -102,15 +102,21 @@ jobs:
       - name: Apply the scheduled candidate to this disposable checkout
         if: github.event_name == 'schedule'
         run: make pin-website
-      - name: Build and test both applications
+      - name: Build and test both applications, public routing and server ACME with Pebble
         run: |
           make ci
           make verify-multisite
           make test-registry
       - name: Test native registry installation, per-site updates and rollback
         run: make test-updates
+      - name: Verify the published 0.6.0 baseline twice before candidate recovery
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/ci/0.7.0-rc')
+        env:
+          VERSION: v0.6.0
+          EXPECTED_PLATFORM: linux/${{ matrix.arch }}
+        run: make test-bootstrap
       - name: Verify systemd startup, monitor recovery and Docker restart on native Linux
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.ref_type == 'branch'
         timeout-minutes: 8
         run: |
           set -euo pipefail
@@ -222,6 +228,7 @@ jobs:
           path: dist/images
       - name: Load the matching tested bundle
         run: |
+          test "$(python3 -B scripts/registry.py platform)" = "linux/${{ matrix.arch }}"
           cd dist/images
           sha256sum -c SHA256SUMS
           cmp website.lock ../../website.lock
@@ -248,6 +255,18 @@ jobs:
           path: dist/bundles/amd64
       - name: Rehearse both image indexes in an isolated loopback registry
         run: sh tests/registry.sh multi
+      - name: Record candidate evidence
+        if: startsWith(github.ref, 'refs/heads/ci/0.7.0-rc')
+        env:
+          WEBSITE_REVISION: ${{ needs.resolve.outputs.revision }}
+        run: |
+          {
+            echo '### 0.7.0 candidate verification'
+            echo "Hosting commit: $GITHUB_SHA"
+            echo "Website commit: $WEBSITE_REVISION"
+            echo 'Native Linux ARM64 and AMD64 builds, server ACME with Pebble, systemd, fresh-runner recovery and loopback indexes passed.'
+            echo 'Public DNS, external HTTPS and reboot verification remain pending.'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   publish:
     needs: [resolve, verify, indexes]

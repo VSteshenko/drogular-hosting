@@ -7,6 +7,8 @@ Nginx instance. Each site has its own Docker network and resource limits.
 Only Nginx publishes ports. The default bindings use IPv4 loopback. The multi-site stack
 uses self-signed HTTPS certificates for local testing. See the 0.7
 [server ingress guide](docs/server-ingress.md) for opt-in publication.
+The [0.7.0 candidate notes](releases/v0.7.0.md) describe the checks required
+before switching public traffic.
 
 See the [changelog](CHANGELOG.md) for release notes. The source archive
 contains the hosting configuration and tests. Website source, container

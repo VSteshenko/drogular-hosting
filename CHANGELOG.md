@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.7.0 (unreleased)
+
+- Map public domains to individual sites, check DNS and bind addresses,
+  and enable Nginx HTTP-01 and HTTPS explicitly on a server.
+- Issue and renew per-site certificates with isolated ACME accounts.
+  Verify live routes after rotation and revert on failure.
+- Monitor DNS, TLS expiry and certificate operations alongside site health.
+  Detect changes to generated Nginx files before deployment or renewal.
+- Restore domain mappings privately. Recreate secrets and reissue
+  certificates before publishing on a replacement host.
+- See the [candidate notes](releases/v0.7.0.md) for deployment prerequisites
+  and outstanding external checks.
+
 ## 0.6.0
 
 - Build and test Website and Mini Store natively on Linux ARM64 and AMD64.
