@@ -7,6 +7,7 @@ import os
 import socket
 import sqlite3
 import ssl
+import subprocess
 import time
 
 import ingress
@@ -79,11 +80,11 @@ def probe(host, path, address, port, trust):
             return result
 
 
-def collect(mode, catalog, layout=None):
+def collect(mode, catalog, layout=None, compose=None):
     rows, critical, warnings = {}, [], []
     report = dict(mode=mode, sites=rows, critical=critical, warnings=warnings)
     try:
-        if mode not in ("preview", "public", "dns"):
+        if mode not in ("preview", "public", "dns", "server"):
             raise ValueError("Invalid mode")
         domains = ingress.mappings((layout.config if layout else sites.ROOT) / "ingress.json", catalog)
         if not domains:
@@ -94,6 +95,23 @@ def collect(mode, catalog, layout=None):
                 critical.append("ingress.public_ipv4")
                 return report
         port, events = 443, []
+        expected, trust = address, None
+        check_dns = mode != "preview"
+        if mode == "server":
+            import ingress_server
+            record = ingress_server.active(layout.state) if layout else None
+            if not record:
+                critical.append("ingress.inactive")
+                return report
+            if ingress_server.summary(layout, catalog)["changed"]:
+                critical.append("ingress.routes_changed")
+                return report
+            check_dns = record["ca"] != "pebble"
+            expected = record["public"]
+            address, port = ingress_server.endpoint(compose, ingress_server.nginx.HTTPS, record)
+            if record["ca"] != "production":
+                trust = layout.state / "tls/public/root.pem"
+            events = history(layout.acme, session=record["ca"])
         if mode == "preview":
             stage = ingress_preview.active(sites.ROOT / ".drogular-ingress-preview") if not layout else None
             if not stage:
@@ -110,17 +128,18 @@ def collect(mode, catalog, layout=None):
         for name, host in domains.items():
             row = rows[name] = {"host": host, "status": "ok"}
             issues, alerts = [], []
-            trust = None
-            if mode != "preview":
-                row["dns"] = dns(host, address)
+            if check_dns:
+                row["dns"] = dns(host, expected)
                 if row["dns"]["status"] == "unverified":
                     alerts.append("dns_unverified")
                 elif row["dns"]["status"] != "ok":
                     issues.append("dns")
             else:
                 row["dns"] = {"status": "skipped"}
+            if mode == "preview":
                 trust = (stage / "tls/public/root.pem" if (stage / "pebble").exists()
                          else stage / "tls" / name / "cert.pem")
+            if events:
                 event = next((e for e in events if host in e["hosts"]), None)
                 if event:
                     row["last_acme"] = event
@@ -143,6 +162,6 @@ def collect(mode, catalog, layout=None):
             row["status"] = "critical" if issues else "warning" if alerts else "ok"
             critical.extend(f"ingress.{name}.{issue}" for issue in issues)
             warnings.extend(f"ingress.{name}.{issue}" for issue in alerts)
-    except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
+    except (OSError, ValueError, KeyError, TypeError, sqlite3.Error, subprocess.SubprocessError):
         critical.append("ingress.configuration")
     return report

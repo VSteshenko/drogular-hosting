@@ -24,33 +24,40 @@ def openssl(*args):
 
 def validate(pair, host, trust):
     cert, key = pair / "cert.pem", pair / "key.pem"
+    ca = ["-CAfile", trust] if trust else []
     openssl("verify", "-purpose", "sslserver", "-verify_hostname", host,
-            "-CAfile", trust, "-untrusted", cert, cert)
+            *ca, "-untrusted", cert, cert)
     openssl("x509", "-in", cert, "-noout", "-checkend", "3600")
     if openssl("x509", "-in", cert, "-pubkey", "-noout") != openssl("pkey", "-in", key, "-pubout"):
         raise ValueError(f"{host}: certificate and key differ")
 
 
-def obtain(stage, candidate, domains, selected):
+def obtain(stage, candidate, domains, selected, *, runner=None, store=None):
+    runner = runner or preview.compose
     trust = candidate / "root.pem"
-    trust.write_text(preview.compose(stage, "run", "--rm", "--no-deps", "-T", "root-fetch",
+    trust.write_text(runner(stage, "run", "--rm", "--no-deps", "-T", "root-fetch",
                                     "-fsS", "--cacert", "/trust.pem", "--retry", "2", "--retry-delay", "1",
                                     "--retry-connrefused", "--max-time", "10",
                                     "https://pebble:15000/roots/0", capture=True))
+    issue(stage, candidate, domains, selected, trust, store or stage / "lego",
+          lambda *args: runner(stage, "run", "--rm", "--no-deps", "-T", "issuer", *args),
+          "https://pebble:14000/dir", "preview@drogular.test")
+
+
+def issue(stage, candidate, domains, selected, trust, store, run, directory, email):
     for name, host in domains.items():
         if host not in selected:
             shutil.copytree(stage / "tls/public" / name, candidate / name)
             validate(candidate / name, host, trust)
             continue
-        state = stage / "lego/certificates"
+        state = store / "certificates"
         command = ["run"]
         if (state / (host + ".crt")).exists():
             # The deployed certificate drives the renewal window, not the client cache.
             command = ["renew", "--days", "9999", "--ari-disable", "--no-random-sleep"]
-        preview.compose(stage, "run", "--rm", "--no-deps", "-T", "issuer",
-                        "--server", "https://pebble:14000/dir", "--email", "preview@drogular.test",
-                        "--accept-tos", "--path", "/state", "--domains", host,
-                        "--http", "--http.webroot", "/webroot", *command)
+        run("--server", directory, "--email", email,
+            "--accept-tos", "--path", "/state", "--domains", host,
+            "--http", "--http.webroot", "/webroot", *command)
         pair = candidate / name
         pair.mkdir()
         pair.chmod(0o755)
@@ -60,15 +67,17 @@ def obtain(stage, candidate, domains, selected):
         validate(pair, host, trust)
 
 
-def served(stage, hosts, bundle):
-    port = json.loads((stage / "published.json").read_text())["https"]
-    context = ssl.create_default_context(cafile=str(bundle / "root.pem"))
+def served(stage, hosts, bundle, *, address="127.0.0.1", port=None):
+    if not port:
+        port = json.loads((stage / "published.json").read_text())["https"]
+    root = bundle / "root.pem"
+    context = ssl.create_default_context(cafile=str(root) if root.exists() else None)
     for name, host in hosts.items():
         leaf = (bundle / name / "cert.pem").read_text().split("-----END CERTIFICATE-----")[0]
         expected = ssl.PEM_cert_to_DER_cert(leaf + "-----END CERTIFICATE-----")
         for attempt in range(20):
             try:
-                with socket.create_connection(("127.0.0.1", port), timeout=3) as sock:
+                with socket.create_connection((address, port), timeout=3) as sock:
                     with context.wrap_socket(sock, server_hostname=host) as conn:
                         if conn.getpeercert(binary_form=True) == expected:
                             break

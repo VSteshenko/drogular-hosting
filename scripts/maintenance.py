@@ -102,6 +102,11 @@ def main(action, compose):
     with lockfile.open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         renew(compose, layout.state, load(layout.sites))
+        if (layout.state / "ingress.yaml").exists() and (layout.state / "tls/public").exists():
+            import ingress_server
+            require(compose[-2:] == ["-f", str(layout.state / "ingress.yaml")], "Missing ingress overlay")
+            if deploy.running(compose, "nginx"):
+                ingress_server.manage(layout, compose[:-2], "tls-renew")
 
 
 if __name__ == "__main__":

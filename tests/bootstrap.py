@@ -60,6 +60,18 @@ class Bootstrap(unittest.TestCase):
         self.assertFalse(self.layout.base.exists())
         b.pull.assert_not_called()
 
+    def test_domain_plan_never_activates(self):
+        self.layout.initialize()
+        path = self.layout.config / "ingress.json"
+        path.write_text('{"domains":{"website":"web.example.org"}}')
+        plan = b.bootstrap("server-plan")
+        self.assertEqual(plan["ingress"]["mode"], "private")
+        self.assertEqual(plan["ingress"]["domains"], {"website": "web.example.org"})
+        self.assertFalse((self.layout.state / "ingress.yaml").exists())
+        path.write_text('{"domains":{"missing":"web.example.org"}}')
+        self.assertIn("invalid ingress configuration", b.bootstrap("server-plan")["blockers"])
+        b.pull.assert_not_called()
+
     def test_plan_probes_secret_without_exposing_it(self):
         b.check_host.side_effect = lambda sandbox: []
         self.layout.initialize()

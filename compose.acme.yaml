@@ -18,7 +18,7 @@ services:
       LEGO_CA_CERTIFICATES: /trust.pem
     volumes:
       - ${MULTI_DIR}/pebble/cert.pem:/trust.pem:ro
-      - ${MULTI_DIR}/lego:/state
+      - ${ACME_LEGO_DIR:-${MULTI_DIR}/lego}:/state
       - ${MULTI_DIR}/nginx/acme:/webroot
     networks: [acme]
   root-fetch:

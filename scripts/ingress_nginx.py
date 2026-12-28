@@ -22,9 +22,9 @@ def ports(address=None, *, ephemeral=False):
         f'      - "{host}:{port}:{target}"\n' for host, port, target in bindings)
 
 
-def routes(catalog, domains, certified, *, pebble=False):
+def routes(catalog, domains, certified, *, pebble=False, server=False):
     # Inputs have passed sites.load and ingress.mappings.
-    prefix = "public/" if pebble else ""
+    prefix = "public/" if pebble or server else ""
     http_port = f"(:80|:{HTTP})?" if pebble else "(:80)?"
     blocks = [f"""server {{
     listen {HTTP} default_server;

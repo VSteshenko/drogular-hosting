@@ -42,7 +42,13 @@ multi_project := drogular-hosting-multi
 else
 $(error Expected LAYOUT=local or server)
 endif
-multi := docker compose -p $(multi_project) $(multi_env) -f $(multi_base) -f "$(MULTI_DIR)/compose.json" $(multi_extra)
+private_multi := docker compose -p $(multi_project) $(multi_env) -f $(multi_base) -f "$(MULTI_DIR)/compose.json" $(multi_extra)
+multi := $(private_multi)
+ifeq ($(LAYOUT),server)
+ifneq ($(wildcard $(subst $(space),\$(space),$(MULTI_DIR))/ingress.yaml),)
+multi += -f "$(MULTI_DIR)/ingress.yaml"
+endif
+endif
 
 update_targets := site-update-plan site-update site-watch
 .PHONY: $(update_targets) update-check test-updates
@@ -58,8 +64,8 @@ help:
 	@echo "  dr-fetch / dr-data / dr-verify SNAPSHOT=<id>  Stage, recover and verify"
 	@echo "  secret-set SITE=name KEY=NAME_FILE  Store or rotate a declared secret from stdin"
 	@echo "  secrets-check  Validate all declared secret sources"
-	@echo "  ingress-monitor [INGRESS_MONITOR=preview|dns|public]  Check mapped domains"
-	@echo "  tls-history [LIMIT=20]  Show local ACME attempts"
+	@echo "  ingress-monitor [INGRESS_MONITOR=preview|dns|public|server]  Check mapped domains"
+	@echo "  tls-history [LIMIT=20]  Show ACME attempts"
 	@echo "  monitor-dashboard [INTERVAL=5] [COUNT=1]  Live local or server terminal dashboard"
 	@echo "  server-monitor / server-health  Live host and site metrics or health summary"
 	@echo "  server-monitor-history [LIMIT=20]  Read server samples from SQLite"
@@ -71,10 +77,11 @@ help:
 	@echo "  server-layout / server-init  Preview or create server paths under SERVER_ROOT (default /)"
 	@echo "  LAYOUT=server  Use initialized server paths for multi-site commands"
 	@echo "  server-check  Report Linux ARM64/AMD64 server readiness as JSON"
-	@echo "  tls-issue / tls-status / tls-renew  Manage local Pebble certificates"
+	@echo "  tls-issue / tls-status / tls-renew  Manage local or server certificates"
 	@echo "  tls-timer-plan / test-acme  Preview user timer or test local ACME in Docker"
-	@echo "  ingress-challenge / ingress-enable  Rehearse HTTP-01 or HTTPS on loopback"
-	@echo "  ingress-status / ingress-disable  Verify or stop the local preview"
+	@echo "  ingress-challenge / ingress-enable  Start HTTP-01 or HTTPS (public in server mode)"
+	@echo "  ingress-status / ingress-disable  Inspect or disable ingress"
+	@echo "  test-server-ingress  Test the server workflow with isolated Pebble"
 	@echo "  test-ingress-nginx  Exercise isolated routing and rollback in Docker"
 	@echo "  ingress-plan  Preview domain mappings offline (local or server)"
 	@echo "  ingress-check  Check DNS and host ports with PUBLIC_IPV4 and optional BIND_IPV4"
@@ -175,7 +182,7 @@ build-multisite: build-website
 verify-multisite: verify-website
 	sh scripts/build-website.sh verify mini-store
 
-test-release: test-integration test-https test-multisite test-ingress-nginx test-acme
+test-release: test-integration test-https test-multisite test-ingress-nginx test-acme test-server-ingress
 
 .PHONY: server-layout server-init layout-check multi-existing
 server-layout server-init:
@@ -252,15 +259,23 @@ test-server:
 	python3 -B tests/bootstrap.py
 
 preview_targets := tls-timer-plan tls-issue tls-renew tls-status ingress-enable ingress-challenge ingress-status ingress-disable
-.PHONY: $(preview_targets) test-ingress-nginx test-acme
+.PHONY: $(preview_targets) test-ingress-nginx test-acme test-server-ingress
+test-server-ingress:
+	python3 -B tests/ingress_server.py
+
 test-acme:
 	python3 -B tests/ingress_acme.py
 
 test-ingress-nginx:
 	python3 -B tests/ingress_nginx.py
 
+ifeq ($(LAYOUT),server)
+$(preview_targets):
+	@python3 -B scripts/ingress_server.py $@ $(private_multi)
+else
 $(preview_targets):
 	@python3 -B scripts/ingress_preview.py $@
+endif
 
 .PHONY: ingress-plan ingress-check test-ingress
 ingress-check:
@@ -314,7 +329,9 @@ secret-set secrets-check:
 	@python3 -B scripts/site_secrets.py $@
 
 .PHONY: ingress-monitor tls-history
-ingress-monitor tls-history:
+ingress-monitor:
+	@python3 -B scripts/operations.py $@ $(multi)
+tls-history:
 	@python3 -B scripts/operations.py $@
 
 .PHONY: monitor-dashboard

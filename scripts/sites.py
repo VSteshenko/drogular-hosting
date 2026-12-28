@@ -101,6 +101,10 @@ def deployment(output, name, target):
 
 
 def render(catalog, output, secret_dir=None):
+    if (output / "ingress.yaml").exists():
+        from ingress_server import guard
+        from layout import server_layout
+        guard(server_layout(), catalog)
     secret_dir = secret_dir or site_secrets.directory(output)
     secrets = {}
     revision = dict(line.split("=", 1) for line in (ROOT / "website.lock").read_text().splitlines())["revision"]

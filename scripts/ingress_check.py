@@ -73,7 +73,7 @@ def probe(address, port):
     return "available"
 
 
-def report(plan, public, bind):
+def report(plan, public, bind, managed=False):
     checks = {}
 
     def add(name, ok, value, action):
@@ -110,7 +110,11 @@ def report(plan, public, bind):
                 state = error
             else:
                 try:
-                    state = server.docker_port_state(rows, port, address) or probe(address, port)
+                    if managed and key == "tcp" and server.bindings(rows, port, address) == [
+                            (server.PROJECT, "nginx", address, {80: "9081", 443: "9443"}[port])]:
+                        state = "managed"
+                    else:
+                        state = server.docker_port_state(rows, port, address) or probe(address, port)
                 except (ValueError, IndexError):
                     state = "unknown"
             add(f"{key}_{port}", state in ("available", "managed", "no listener"), state,
@@ -123,7 +127,22 @@ def report(plan, public, bind):
 if __name__ == "__main__":
     try:
         public = os.getenv("PUBLIC_IPV4", "")
-        result = report(current_plan(), public, os.getenv("BIND_IPV4", public))
+        from layout import server_layout
+        layout = server_layout()
+        managed = False
+        if layout:
+            import ingress_server
+            enabled = ingress_server.active(layout.state)
+            managed = bool(enabled)
+            if (layout.config / "acme.json").exists():
+                config = ingress_server.settings(layout)
+                public = public or config.get("public_ipv4", "")
+                bind = config.get("bind_ipv4", public)
+            else:
+                bind = public
+        else:
+            bind = public
+        result = report(current_plan(), public, os.getenv("BIND_IPV4", bind), managed)
         print(json.dumps(result, indent=2))
         sys.exit(0 if result["ready"] else 1)
     except (OSError, KeyError, ValueError, RecursionError) as error:

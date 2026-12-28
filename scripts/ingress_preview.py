@@ -45,6 +45,15 @@ def certificate(directory, host):
         (directory / file).chmod(0o644)
 
 
+def prepare_pebble(stage):
+    certificate(stage / "pebble", "pebble")
+    (stage / "pebble/key.pem").chmod(0o600)
+    (stage / "pebble/pebble.json").write_text(json.dumps({"pebble": {
+        "listenAddress": "0.0.0.0:14000", "managementListenAddress": "0.0.0.0:15000",
+        "certificate": "/config/cert.pem", "privateKey": "/config/key.pem",
+        "httpPort": ingress_nginx.HTTP, "tlsPort": ingress_nginx.HTTPS}}))
+
+
 def stage_config(stage, catalog, domains, certified, acme=False):
     sites.render(catalog, stage, ROOT / ".multisite/secrets")
     subprocess.run(["sh", "scripts/local-tls.sh", "multisite"], cwd=ROOT, check=True,
@@ -52,12 +61,7 @@ def stage_config(stage, catalog, domains, certified, acme=False):
     config = stage / "compose.json"
     data = json.loads(config.read_text())
     if acme:
-        certificate(stage / "pebble", "pebble")
-        (stage / "pebble/key.pem").chmod(0o600)
-        (stage / "pebble/pebble.json").write_text(json.dumps({"pebble": {
-            "listenAddress": "0.0.0.0:14000", "managementListenAddress": "0.0.0.0:15000",
-            "certificate": "/config/cert.pem", "privateKey": "/config/key.pem",
-            "httpPort": ingress_nginx.HTTP, "tlsPort": ingress_nginx.HTTPS}}))
+        prepare_pebble(stage)
         (stage / "lego").mkdir(mode=0o700)
         networks = data["services"]["nginx"]["networks"]
         data["services"]["nginx"]["networks"] = {**dict.fromkeys(networks),

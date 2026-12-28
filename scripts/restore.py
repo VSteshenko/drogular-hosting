@@ -171,9 +171,11 @@ def restore(root, source, confirm=None, layout=None):
         require(not lockfile.is_symlink(), "Unsafe deployment lock")
         preview = root / ".drogular-ingress-preview"
         with lockfile.open("a") as lock, (nullcontext() if layout else ingress_preview.locked(preview)):
-            if not layout:
-                require(not ingress_preview.active(preview), "Stop the preview with make ingress-disable before restore")
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if layout:
+                require(not (output / "ingress.yaml").exists(), "Run ingress-disable before restore")
+            else:
+                require(not ingress_preview.active(preview), "Stop the preview with make ingress-disable before restore")
             apply(files, before, folders, result["changes"], backups)
     return {"restored": len(result["changes"])}
 

@@ -164,6 +164,12 @@ def verify(compose, name, reference, image_id, output, site):
             f"{name}: unexpected running image")
     require(info["State"]["Health"]["Status"] == "healthy", f"{name}: unhealthy container")
     check_https(compose, output, site)
+    if (output / "ingress.yaml").exists():
+        import ingress_server
+        record = ingress_server.active(output)
+        if name in record["domains"]:
+            require((output / "tls/public").exists(), "Complete public TLS issuance before updates")
+            ingress_server.check_https(output, compose, record, {name: site}, only=name)
     after = inspect(container)
     require(after["State"]["Health"]["Status"] == "healthy" and
             after["State"]["StartedAt"] == info["State"]["StartedAt"],
@@ -190,6 +196,10 @@ def require_local_image(reference, image_id):
 
 
 def apply(name, catalog, output, compose, data, plan, watch=False):
+    if (output / "ingress.yaml").exists():
+        from ingress_server import guard
+        from layout import server_layout
+        guard(server_layout(), catalog)
     target = catalog[name]["target"]
     candidate = {k: data[k] for k in ("version", "hosting", "website")}
     candidate["image"] = pin = data["images"][target]

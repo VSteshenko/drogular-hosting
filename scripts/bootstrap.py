@@ -13,6 +13,8 @@ import tempfile
 
 import deploy
 import operations
+import ingress_monitor
+import ingress_server
 import server
 import site_secrets
 import website_lock
@@ -114,6 +116,8 @@ def compose(layout, tree, sandbox):
             "-f", str(tree / "compose.multisite.yaml"), "-f", str(layout.state / "compose.json")]
     if sandbox:
         args += ["-f", str(ROOT / "tests/compose.https.yaml")]
+    if ingress_server.active(layout.state):
+        args += ["-f", str(layout.state / "ingress.yaml")]
     return args
 
 
@@ -133,8 +137,12 @@ def status(layout, tree, data, sandbox):
             if name in catalog and catalog[name].get("target"):
                 pin = read_json(layout.state / "deployments" / (name + ".json"))
                 service["healthy"] = service["image"] == pin["current"]["image"]
-    return {"installed": True, "version": data["version"], "hosting": data["hosting"], "project": project(layout, sandbox),
-            "healthy": all(s["healthy"] for s in services.values()), "services": services}
+    ingress = ingress_server.summary(layout, catalog)
+    if ingress["mode"] == "https":
+        ingress["checks"] = ingress_monitor.collect("server", catalog, layout, cmd)
+    healthy = not ingress["changed"] and not ingress.get("checks", {}).get("critical")
+    return {"installed": True, "ingress": ingress, "version": data["version"], "hosting": data["hosting"], "project": project(layout, sandbox),
+            "healthy": healthy and all(s["healthy"] for s in services.values()), "services": services}
 
 
 def installed(layout, sandbox):
@@ -245,6 +253,13 @@ def bootstrap(action):
         pending = pins(layout, catalog, data)
         blockers = check_host(sandbox)
         try:
+            routing = ingress_server.summary(layout, catalog)
+            if routing["changed"] or (not active and routing["mode"] != "private"):
+                blockers.append("unexpected or changed ingress")
+        except (ValueError, KeyError, OSError):
+            blockers.append("invalid ingress configuration")
+            routing = {"mode": "invalid"}
+        try:
             site_secrets.check(catalog, layout.config / "secrets")
         except (OSError, ValueError):
             blockers.append("missing or unsafe secret files")
@@ -259,7 +274,7 @@ def bootstrap(action):
         elif pending:
             blockers.append("missing deployment pins")
         if action == "server-plan":
-            return {**record, "action": "verify" if active else "install",
+            return {**record, "ingress": routing, "action": "verify" if active else "install",
                     "ready": not blockers, "blockers": blockers,
                     "directory": str(layout.code / "releases" / tag), "sites": sorted(catalog)}
         require(not blockers, "Blocked: " + ", ".join(blockers))

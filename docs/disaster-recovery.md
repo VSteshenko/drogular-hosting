@@ -210,8 +210,8 @@ make ingress-monitor LAYOUT=server INGRESS_MONITOR=dns PUBLIC_IPV4="$VPS_IP"
 make ingress-check LAYOUT=server PUBLIC_IPV4="$VPS_IP"
 ```
 
-5. Public activation and automated server issuance are pending server
-   integration. Once available, verify HTTP-01 on a preview name before
+5. Recreate `acme.json` from the [server ingress guide](server-ingress.md).
+   Verify HTTP-01 on a preview name before
    requesting trusted certificates. Test each real hostname from another
    network with `make ingress-monitor INGRESS_MONITOR=public PUBLIC_IPV4="$VPS_IP"`
    using a matching local domain map. If verification fails, keep the old

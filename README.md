@@ -4,8 +4,9 @@
 
 Run Drogular Website alone or host multiple applications behind one
 Nginx instance. Each site has its own Docker network and resource limits.
-Only Nginx publishes ports, all on IPv4 loopback. The multi-site stack
-uses self-signed HTTPS certificates for local testing.
+Only Nginx publishes ports. The default bindings use IPv4 loopback. The multi-site stack
+uses self-signed HTTPS certificates for local testing. See the 0.7
+[server ingress guide](docs/server-ingress.md) for opt-in publication.
 
 See the [changelog](CHANGELOG.md) for release notes. The source archive
 contains the hosting configuration and tests. Website source, container
@@ -252,7 +253,7 @@ A successful one-shot service normally shows as inactive between runs.
 | --- | --- | --- |
 | `drogular-monitor.service` | At boot, every 60 seconds | Starts after Docker, restarts after 15 seconds on exit and uses the SQLite writer lock. |
 | `drogular-backup.timer` | Daily at 02:00 | Runs one verified `backup-watch COUNT=1 KEEP=7` cycle. Manual backups are preserved. |
-| `drogular-tls.timer` | Daily at 03:00 and 15:00 | Renews local certificates with seven days or less remaining or changed hostnames. |
+| `drogular-tls.timer` | Daily at 03:00 and 15:00 | Renews local certificates at seven days or on hostname changes and active ACME certificates at 30 days. |
 | `drogular-update.timer` | Disabled by default, at minutes 05, 20, 35 and 50 when enabled | Checks selected running sites using existing update and rollback checks. |
 
 Each timer runs its matching `.service`. Persistent timers can catch up
@@ -515,8 +516,8 @@ This may recreate preview containers and interrupt demo sessions. Compose
 and Nginx validate the candidate first. Failed startup or route checks
 trigger an attempt to restart and recheck the previous configuration.
 Use `ingress-disable` to remove the entire preview and its generated keys.
-These commands reject `LAYOUT=server`. Live activation awaits server TLS
-integration. Run `make test-ingress-nginx` for the Docker regression suite
+Use `LAYOUT=local` for this rehearsal. With `LAYOUT=server` these commands
+control [actual server publication](docs/server-ingress.md). Run `make test-ingress-nginx` for the Docker regression suite
 on dynamically allocated loopback ports.
 
 ### Rehearse ACME issuance and renewal (0.7 development)
@@ -558,7 +559,7 @@ make ingress-disable
 - `make tls-timer-plan` prints Linux systemd user unit files for a local
   rehearsal. The timer checks at 03:00 and 15:00 local time with up to 15
   minutes of jitter. It is not installed or enabled automatically. The
-  existing server TLS timer continues to handle local certificates.
+  existing server TLS timer handles local and active server ACME certificates.
 - `make test-acme` uses temporary ports and an isolated project. It includes
   renewal, failure injection, stopping Pebble and checking continued HTTPS.
   A wrong-host verification diagnostic and failed CA lookup are expected
@@ -969,9 +970,10 @@ critical condition. For continuous samples or the dashboard set
 | --- | --- |
 | `preview` | Read the active local preview, connect to loopback with the mapped SNI and Host, and verify HTTPS with the preview trust root. Skip public DNS. |
 | `dns` | Query A and AAAA via dig. Without `PUBLIC_IPV4`, a populated IPv4 answer remains unverified. No HTTPS traffic. |
+| `server` | Check active bindings with the public hostname, CA-specific trust and server ACME journal. The scheduled monitor selects this automatically when ingress is enabled. |
 | `public` | Compare DNS to the required `PUBLIC_IPV4`, then connect directly to that IP on port 443 with the mapped hostname and system trust store. |
 
-The standalone report defaults to preview locally and public on a server.
+The standalone report defaults to preview locally and server on a server.
 The public probe keeps using the expected address during DNS drift. An
 HTTP 200 in that case describes the intended endpoint. It does not show
 where another resolver sends visitors. Run from a separate network to
@@ -1007,7 +1009,7 @@ first. The journal keeps up to 1,000 entries under
 actions, domain names, session identifiers and outcomes. Skipped renewals
 do not count as attempts. The active preview shows the latest outcome per
 domain for that session. A failed attempt warns even if HTTPS still works.
-Public mode has no access to server ACME events yet.
+Use `LAYOUT=server` for the separate server journal under the private ACME directory.
 
 #### Continuous monitoring
 
@@ -1245,7 +1247,7 @@ Use a trusted manual or automatic snapshot outside the destination directories.
 Use a checkout with the same `website.lock` and matching Compose defaults.
 Stop update watchers and pause other configuration edits during recovery.
 Stop any active local preview with `make ingress-disable` before applying changes.
-A server restore requires public traffic to be disabled separately.
+Run `make ingress-disable LAYOUT=server` before applying server changes.
 For a running stack, use `make multi-down` before applying a plan that
 removes or renames services.
 

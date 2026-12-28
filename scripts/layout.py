@@ -28,7 +28,13 @@ class ServerLayout:
                      self.state / "volumes", self.acme, self.state / "tls", self.state / "nginx")
 
     def plan(self):
-        return {"directories": [str(p) for p in self.dirs], "environment": str(self.env),
+        import ingress
+        path = self.config / "ingress.json"
+        domains = {}
+        if path.exists() or path.is_symlink():
+            domains = ingress.mappings(path, load(self.sites if self.sites.exists() else ROOT / "sites"))
+        return {"ingress": {"domains": domains, "activate": False},
+                "directories": [str(p) for p in self.dirs], "environment": str(self.env),
                 "reserved_current": str(self.code / "current")}
 
     def validate(self, initializing=False):

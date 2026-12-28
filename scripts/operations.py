@@ -93,6 +93,14 @@ def sample(compose, output, sites, layout=None, *, dashboard=False):
     try:
         catalog = load(sites)
         mode = os.getenv("INGRESS_MONITOR")
+        if layout:
+            # The monitor may outlive several enable/disable cycles.
+            overlay = str(layout.state / "ingress.yaml")
+            if list(compose[-2:]) == ["-f", overlay]:
+                compose = compose[:-2]
+            if Path(overlay).is_file():
+                compose = [*compose, "-f", overlay]
+                mode = mode or "server"
         stage = None
         if mode == "preview" and not layout:
             stage = ingress_preview.active(ROOT / ".drogular-ingress-preview")
@@ -100,7 +108,7 @@ def sample(compose, output, sites, layout=None, *, dashboard=False):
                 compose = ingress_preview.compose_command(stage)
                 output = stage
         if mode:
-            record["ingress"] = ingress_monitor.collect(mode, catalog, layout)
+            record["ingress"] = ingress_monitor.collect(mode, catalog, layout, compose)
         if (mode == "preview" and not stage) or (dashboard and not (output / "compose.json").exists()):
             report = {name: {"healthy": False, "status": "not-configured", "https": None}
                       for name in ["nginx", *catalog]}
@@ -313,14 +321,12 @@ def main(action, compose):
     backups = layout.state / "backups" if layout else ROOT / "backups"
     monitoring = layout.state / "monitoring" if layout else None
     if action == "ingress-monitor":
-        mode = os.getenv("INGRESS_MONITOR", "public" if layout else "preview")
-        result = ingress_monitor.collect(mode, load(sites), layout)
+        mode = os.getenv("INGRESS_MONITOR", "server" if layout else "preview")
+        result = ingress_monitor.collect(mode, load(sites), layout, compose)
         print(json.dumps(result, indent=2))
         return int(bool(result["critical"]))
     if action == "tls-history":
-        if layout:
-            raise ValueError("ACME history is currently local only")
-        root = ROOT / ".drogular-ingress-preview"
+        root = layout.acme if layout else ROOT / ".drogular-ingress-preview"
         print(json.dumps(ingress_monitor.history(root, number("LIMIT", 20, 1, 1000)), indent=2))
         return 0
     if action in ("monitor-history", "server-monitor-history"):
