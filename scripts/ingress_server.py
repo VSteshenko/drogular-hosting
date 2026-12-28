@@ -34,7 +34,13 @@ def active(state):
     if not path.exists():
         return None
     with path.open() as stream:
-        return json.loads(stream.readline().removeprefix("# "), object_pairs_hook=sites.unique)
+        header = stream.readline()
+        require(header.startswith("# "), "Missing ingress metadata")
+        record = json.loads(header[2:], object_pairs_hook=sites.unique)
+        require(isinstance(record, dict) and set(record) == {"domains", "routes", "ca", "bind", "public"}
+                and isinstance(record["domains"], dict) and record["domains"]
+                and record["ca"] in ("production", "staging", "pebble"), "Invalid ingress metadata")
+        return record
 
 
 def settings(layout):
@@ -62,15 +68,30 @@ def desired(layout, catalog):
                 public=config.get("public_ipv4"), bind=config.get("bind_ipv4"))
 
 
+def nginx_files(layout, catalog, record, issued):
+    domains = record["domains"]
+    return {
+        layout.acme / "proxy.inc": (sites.ROOT / "nginx/conf.d/proxy.inc").read_text(),
+        layout.acme / "health.conf": (sites.ROOT / "nginx/multisite/health.inc").read_text()
+        + "\ninclude /etc/nginx/sites/ingress.conf;\n",
+        layout.state / "nginx/ingress.conf": nginx.routes(
+            catalog, domains, domains if issued else set(), pebble=record["ca"] == "pebble", server=True),
+    }
+
+
 def summary(layout, catalog):
     record = active(layout.state)
     domains = ingress.mappings(layout.config / "ingress.json", catalog)
     if not record:
         return {"mode": "private", "domains": domains, "changed": False}
     changed = record != desired(layout, catalog)
+    issued = (layout.state / "tls/public").exists()
     if not changed:
-        changed = (layout.state / "ingress.yaml").read_text() != overlay(record, catalog)
-    return {"mode": "https" if (layout.state / "tls/public").exists() else "challenge",
+        files = nginx_files(layout, catalog, record, issued)
+        files[layout.state / "ingress.yaml"] = overlay(record, catalog)
+        changed = any(path.is_symlink() or not path.is_file() or path.read_text() != expected
+                      for path, expected in files.items())
+    return {"mode": "https" if issued else "challenge",
             "domains": record["domains"], "ca": record["ca"], "changed": changed}
 
 
@@ -122,12 +143,17 @@ def check_https(state, command, record, catalog, only=None):
                 f"{host}: public HTTPS failed")
 
 
+def isolated_project(layout, command):
+    return (layout.base.resolve() != Path("/") and "-p" in command
+            and re.fullmatch(r"drogular-(?:ingress|bootstrap)-test-[a-z0-9_-]+",
+                             command[command.index("-p") + 1]))
+
+
 def challenge(layout, command, catalog, record):
     state = layout.state
     test = record["ca"] == "pebble"
     if test:
-        require(re.fullmatch(r"drogular-(?:ingress|bootstrap)-test-[a-z0-9_-]+",
-                             command[command.index("-p") + 1]), "Use an isolated test project")
+        require(isolated_project(layout, command), "Use an isolated test project")
         if not (state / "pebble").exists():
             ingress_preview.prepare_pebble(state)
     else:
@@ -145,10 +171,8 @@ def challenge(layout, command, catalog, record):
         require(not directory.is_symlink(), "Unsafe HTTP-01 webroot")
         directory.mkdir(exist_ok=True)
         directory.chmod(0o755)
-    acme.replace(layout.acme / "proxy.inc", (sites.ROOT / "nginx/conf.d/proxy.inc").read_text())
-    acme.replace(layout.acme / "health.conf", (sites.ROOT / "nginx/multisite/health.inc").read_text()
-                 + "\ninclude /etc/nginx/sites/ingress.conf;\n")
-    acme.replace(state / "nginx/ingress.conf", nginx.routes(catalog, record["domains"], set(), pebble=test))
+    for path, content in nginx_files(layout, catalog, record, False).items():
+        acme.replace(path, content)
     target = state / "ingress.yaml"
     candidate = state / "ingress.next.yaml"
     acme.replace(candidate, overlay(record, catalog))
@@ -249,14 +273,14 @@ def rotate(layout, command, record, catalog, selected):
 
 def manage(layout, command, action):
     state = layout.state
-    record = active(state)
     path = state / "ingress.yaml"
     if action == "tls-timer-plan":
         from services import SCHEDULE
         return {"timer": "drogular-tls.timer", "schedule": SCHEDULE["tls"], "target": "server-tls"}
     if action == "ingress-disable":
-        if record:
-            cleanup = ["--remove-orphans"] if record["ca"] == "pebble" else []
+        # A damaged overlay must never prevent reconciliation with the private stack.
+        if path.is_symlink() or path.exists():
+            cleanup = ["--remove-orphans"] if isolated_project(layout, command) else []
             execute(command, "up", "-d", "--wait", "--wait-timeout", "75", *cleanup)
             path.unlink()
             link = state / "tls/public"
@@ -266,6 +290,7 @@ def manage(layout, command, action):
                 shutil.rmtree(bundle)
             (state / "nginx/ingress.conf").unlink(missing_ok=True)
         return {"mode": "private"}
+    record = active(state)
     catalog = sites.load(layout.sites)
     if action == "ingress-status":
         return summary(layout, catalog)

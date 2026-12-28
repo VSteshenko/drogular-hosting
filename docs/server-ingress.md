@@ -100,6 +100,14 @@ From a separate host use a matching local map and run
   with the generated stack. Do not edit it manually. To change domains,
   addresses or CA, disable ingress first, edit the settings, then rerun the
   checks. The command can recreate containers. Use a maintenance window.
+- A changed overlay, public Nginx routes, proxy settings or health include
+  triggers `ingress.routes_changed` in server monitoring and blocks
+  regeneration, updates and renewal. This compares files on disk with the
+  current checkout. It cannot prove which configuration workers have loaded.
+  If metadata is unreadable, status can fail outright. Save the files for
+  investigation and use `make ingress-disable` with the original project
+  and server root. This command uses the private Compose files even when
+  the public overlay is corrupt. Verify the listeners before reactivation.
 - `make ingress-disable` reconciles the private Compose stack, removes
   the overlay and drops the serving certificate bundle. It preserves
   mappings, deployment pins, the journal and separate per-CA lego stores.

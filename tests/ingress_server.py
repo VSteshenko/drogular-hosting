@@ -68,6 +68,40 @@ class ServerGuards(unittest.TestCase):
         self.assertEqual(observed[1:], [(old, "previous routes")] * 2)
         self.assertEqual(list(old.parent.glob("bundle-*")), [old])
 
+    def test_config_write_preserves_unrelated_files(self):
+        target = self.layout.state / "nginx/ingress.conf"
+        target.with_suffix(".pending").symlink_to(self.config)
+        before = self.config.read_bytes()
+        server.acme.replace(target, "new routes")
+        self.assertEqual(self.config.read_bytes(), before)
+        self.assertEqual(target.read_text(), "new routes")
+
+    def test_invalid_overlay_never_counts_as_private(self):
+        for header in ("# null", "# {}", "# []", "{}"):
+            self.path.write_text(header + "\nservices: {}\n")
+            with self.assertRaises(ValueError):
+                server.guard(self.layout, self.catalog)
+        command = ["docker", "compose", "-p", "drogular-hosting-server"]
+        with patch.object(server, "execute") as execute:
+            server.manage(self.layout, command, "ingress-disable")
+            execute.assert_called_once_with(command, "up", "-d", "--wait", "--wait-timeout", "75")
+        self.assertFalse(self.path.exists())
+
+    def test_generated_nginx_drift(self):
+        record = server.desired(self.layout, self.catalog)
+        self.path.write_text(server.overlay(record, self.catalog))
+        files = server.nginx_files(self.layout, self.catalog, record, False)
+        for path, content in files.items():
+            path.write_text(content)
+        server.guard(self.layout, self.catalog)
+        for path, content in files.items():
+            path.write_text(content + "# drift\n")
+            with self.assertRaisesRegex(ValueError, "Ingress changed"):
+                server.guard(self.layout, self.catalog)
+            report = server.ingress_monitor.collect("server", self.catalog, self.layout, [])
+            self.assertIn("ingress.routes_changed", report["critical"])
+            path.write_text(content)
+
     def test_real_ca_separation(self):
         for ca in ("staging", "production"):
             self.config.write_text(json.dumps(dict(self.settings, ca=ca)))
@@ -161,6 +195,12 @@ class ServerIngress(unittest.TestCase):
                 self.assertEqual(sample["ingress"]["sites"]["website"]["http"], 200)
                 make("multi-up")
                 self.assertEqual(second, json.loads(make("tls-status"))["certificates"])
+                public = layout.state / "nginx/ingress.conf"
+                original = public.read_text()
+                public.write_text(original + "# unexpected change\n")
+                make("multi-config", fail=True)
+                make("tls-renew", fail=True)
+                public.write_text(original)
                 routes.write_text(json.dumps({"domains": {"website": "other.example.org"}}))
                 self.assertTrue(json.loads(make("ingress-status"))["changed"])
                 make("multi-config", fail=True)

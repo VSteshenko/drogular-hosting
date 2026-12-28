@@ -111,10 +111,15 @@ def verify_reload(stage, domains, bundle):
 
 
 def replace(path, text):
-    work = path.with_suffix(".pending")
-    work.write_text(text)
-    work.chmod(0o644)
-    work.replace(path)
+    stream = tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False)
+    work = Path(stream.name)
+    try:
+        with stream:
+            stream.write(text)
+        work.chmod(0o644)
+        work.replace(path)
+    finally:
+        work.unlink(missing_ok=True)
 
 
 def reload(stage):
